@@ -43,6 +43,35 @@ test('a drag that ends before the screen catches up still ends where the pointer
   expect((await board(page)).zones[0].rect).toEqual({ x: 40, y: 60, w: 220, h: 180 });
 });
 
+test('a click on a zone’s empty space selects the zone; a drag there selects an area', async ({ page }) => {
+  await start(page);
+  await newProject(page);
+  await drawZone(page, 'Main board', [40, 60], [260, 240]);
+  await drawZone(page, 'Market', [280, 60], [330, 120]);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'Zone', exact: true })).toHaveCount(0);
+
+  await click(page, [150, 150]);
+  await expect(page.getByRole('heading', { name: 'Zone', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Zone name')).toHaveValue('Main board');
+  // Shift adds another zone.
+  await click(page, [300, 90], { modifiers: ['Shift'] });
+  await expect(page.getByRole('heading', { name: 'Selection' })).toBeVisible();
+  await expect(page.getByText('2 zones')).toBeVisible();
+
+  // A drag inside a zone still selects what is in the area, not the zone.
+  await page.keyboard.press('Escape');
+  await click(page, [150, 150]);
+  await page.getByRole('button', { name: 'Generate a grid…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Generate a grid in Main board' });
+  await dialog.getByLabel('Rings').fill('1');
+  await dialog.getByLabel('Rings').press('Tab');
+  await dialog.getByRole('button', { name: 'Generate' }).click();
+  await page.keyboard.press('Escape');
+  await drag(page, [45, 65], [255, 235]);
+  await expect(page.getByText('7 cells, 7 nodes, 12 channels')).toBeVisible();
+});
+
 test('a hex grid is generated in a zone; undo and redo take it away and bring it back', async ({ page }) => {
   await start(page);
   await newProject(page);

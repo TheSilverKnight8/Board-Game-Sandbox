@@ -187,7 +187,7 @@ export function GridDialog({ zone, unit, nodeTypes, channelTypes, close }: { zon
                 Along edges
               </Check>
             </Row>
-            <p className="pt-1 text-[0.75rem] text-muted">Neighbours join centre nodes; along edges joins corner nodes (through edge nodes when there are some).</p>
+            <p className="pt-1 text-[0.75rem] text-muted">Neighbours join centre nodes, and along edges joins corner nodes, each through the edge nodes on the way when there are some.</p>
           </fieldset>
         </div>
 

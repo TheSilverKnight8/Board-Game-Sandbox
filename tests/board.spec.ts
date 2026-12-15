@@ -5,6 +5,7 @@ import { libraryLayoutBytes, readLibrary } from '../src/lib/board/library';
 import { emptyBoard, indexOf, nodeCells, nodePos, type BoardDoc } from '../src/lib/board/model';
 import { applyOp, type BoardOp } from '../src/lib/board/ops';
 import { formatLength, parseLength } from '../src/lib/board/units';
+import { distToSegment } from '../src/lib/board/geometry';
 import { bytesToText, textToBytes } from '../src/lib/platform/bytes';
 
 // The board model on its own: made-up boards only (no reference games in this repository).
@@ -20,6 +21,10 @@ function hex(radius: number, opts: Partial<NodeOptions> = {}, links: Partial<Cha
 
 function rect(cols: number, rows: number, opts: Partial<NodeOptions> = {}, links: Partial<ChannelOptions> = {}, gap = 0): GridSpec {
   return { shape: 'rect', width: 30, height: 30, gap, cols, rows, nodes: { ...noNodes, ...opts }, channels: { ...noLinks, ...links } };
+}
+
+function byKind(grid: ReturnType<typeof generateGrid>, key: string) {
+  return grid.nodes.find((n) => n.key === key)!.anchor.at;
 }
 
 function run(doc: BoardDoc, ...ops: BoardOp[]): BoardDoc {
@@ -64,6 +69,50 @@ test('neighbouring hex centres are connected', () => {
   expect(offset.cells).toHaveLength(6);
   // Three down the columns, and three between each pair of neighbouring columns.
   expect(offset.channels).toHaveLength(9);
+});
+
+test('neighbour channels run through the edge nodes on the way', () => {
+  // Two squares sharing an edge: centre, shared edge node, centre.
+  const pair = generateGrid(rect(2, 1, { center: true, edge: true }, { centers: true, centersType: 'channel_type.path' }));
+  expect(pair.nodes).toHaveLength(2 + 7);
+  expect(pair.channels).toHaveLength(2);
+  const byKey = new Map(pair.nodes.map((n) => [n.key, n]));
+  const [first, second] = pair.channels;
+  expect(byKey.get(first.from)!.anchor.at).toBe('center');
+  expect(byKey.get(first.to)!.anchor.at).toBe('edge');
+  expect(second.from).toBe(first.to);
+  expect(byKey.get(second.to)!.anchor.at).toBe('center');
+  expect(pair.channels.every((c) => c.type === 'channel_type.path')).toBe(true);
+
+  // Across a gap each square has its own edge node, and the channel runs through both.
+  const gap = generateGrid(rect(2, 1, { center: true, edge: true }, { centers: true }, 5));
+  expect(gap.channels.map((c) => [byKind(gap, c.from), byKind(gap, c.to)])).toEqual([
+    ['center', 'edge'],
+    ['edge', 'edge'],
+    ['edge', 'center'],
+  ]);
+
+  // Hexes: each of the 12 neighbouring pairs in one ring becomes two channels.
+  const hexes = generateGrid(hex(1, { center: true, edge: true }, { centers: true }));
+  expect(hexes.channels).toHaveLength(24);
+  expect(hexes.channels.every((c) => [byKind(hexes, c.from), byKind(hexes, c.to)].sort().join() === 'center,edge')).toBe(true);
+
+  // Without edge nodes, neighbours are joined directly, as before.
+  expect(generateGrid(rect(2, 1, { center: true }, { centers: true })).channels).toHaveLength(1);
+});
+
+test('on a 5 by 5 grid with centre, edge and corner nodes, no channel passes over a node it does not join', () => {
+  const doc = run(twoZones(), { op: 'generate', zone: 'zone.main_board', spec: rect(5, 5, { center: true, edge: true, vertex: true }, { centers: true }) });
+  const zone = doc.zones[0];
+  expect(zone.nodes).toHaveLength(25 + 60 + 36);
+  expect(zone.channels).toHaveLength(80);
+  const pos = new Map(zone.nodes.map((n) => [n.id, nodePos(zone, n)]));
+  for (const c of zone.channels) {
+    const a = pos.get(c.from)!;
+    const b = pos.get(c.to)!;
+    const over = zone.nodes.filter((n) => n.id !== c.from && n.id !== c.to && distToSegment(pos.get(n.id)!, a, b) < 0.01);
+    expect(over.map((n) => n.id), c.id).toEqual([]);
+  }
 });
 
 test('a rectangle grid connects orthogonal and diagonal neighbours, with typed channels', () => {

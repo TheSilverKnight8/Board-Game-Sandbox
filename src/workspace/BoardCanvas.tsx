@@ -35,7 +35,7 @@ const TOP = 112;
 
 type Interaction =
   | { kind: 'pan'; startS: Pt; start: View }
-  | { kind: 'marquee'; a: Pt; b: Pt; add: boolean }
+  | { kind: 'marquee'; a: Pt; b: Pt; add: boolean; zone?: string }
   | { kind: 'move'; ids: string[]; startT: Pt; d: Pt; moved: boolean; startS: Pt; pick?: string }
   | { kind: 'zone'; a: Pt; b: Pt }
   | { kind: 'resize'; id: string; handle: Handle; start: Rect; r: Rect }
@@ -436,7 +436,8 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
           if (next.includes(hit.id)) setAct({ kind: 'move', ids: next, startT: t, d: [0, 0], moved: false, startS: s, pick: next.length > 1 && ids.includes(hit.id) && !e.shiftKey ? hit.id : undefined });
           return;
         }
-        setAct({ kind: 'marquee', a: s, b: s, add: e.shiftKey });
+        // Started on a zone's empty space: a click selects the zone, a drag selects an area.
+        setAct({ kind: 'marquee', a: s, b: s, add: e.shiftKey, zone: hit?.kind === 'zone-inside' ? hit.id : undefined });
         return;
       }
       case 'zone': {
@@ -524,7 +525,10 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
       case 'marquee': {
         const r = rectFrom(toTable(xf, a.a), toTable(xf, a.b));
         if (r.w * xf.zoom < 3 && r.h * xf.zoom < 3) {
-          if (!a.add) app.set({ selection: null });
+          if (a.zone) {
+            const ids = selectedIds();
+            select(!a.add ? [a.zone] : ids.includes(a.zone) ? ids.filter((x) => x !== a.zone) : [...ids, a.zone]);
+          } else if (!a.add) app.set({ selection: null });
           return;
         }
         const ids = inside(board, r);

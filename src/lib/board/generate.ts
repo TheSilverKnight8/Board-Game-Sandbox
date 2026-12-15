@@ -1,4 +1,4 @@
-import { centroid, dist, ptKey, type Pt } from './geometry';
+import { centroid, dist, distToSegment, ptKey, SAME, type Pt } from './geometry';
 import type { Anchor } from './model';
 
 /**
@@ -163,9 +163,11 @@ export function generateGrid(spec: GridSpec): GeneratedGrid {
   // Corner and edge nodes, one per shared point.
   const vertexAt = new Map<string, string>();
   const edgeAt = new Map<string, string>();
+  /** Each cell's edge nodes and where they are, for routing neighbour channels through them. */
+  const cellEdgeNodes = cells.map(() => [] as { key: string; p: Pt }[]);
   const edges: { a: string; b: string; key: string }[] = [];
   const edgeSeen = new Set<string>();
-  cells.forEach((c) => {
+  cells.forEach((c, ci) => {
     const n = c.points.length;
     const vkeys = c.points.map((p) => ptKey(p));
     if (no.vertex)
@@ -179,29 +181,45 @@ export function generateGrid(spec: GridSpec): GeneratedGrid {
       const a = vkeys[i];
       const b = vkeys[(i + 1) % n];
       const ek = a < b ? `${a}|${b}` : `${b}|${a}`;
-      if (edgeSeen.has(ek)) continue;
+      if (edgeSeen.has(ek)) {
+        const shared = edgeAt.get(ek);
+        if (shared) cellEdgeNodes[ci].push({ key: shared, p: midpoint(c.points[i], c.points[(i + 1) % n]) });
+        continue;
+      }
       edgeSeen.add(ek);
       if (no.edge) {
         const key = `n${out.nodes.length + 1}`;
         out.nodes.push({ key, type: no.edgeType, anchor: { at: 'edge', cell: c.key, index: i } });
         edgeAt.set(ek, key);
+        cellEdgeNodes[ci].push({ key, p: midpoint(c.points[i], c.points[(i + 1) % n]) });
       }
       edges.push({ a, b, key: ek });
     }
   });
 
-  // Channels between centres.
+  // Channels between neighbouring centres. Where edge nodes lie on the way (the edge two
+  // cells share, or the facing edges across a gap), the channel runs through them:
+  // centre, edge node, centre (Caleb, at the Stage 2 checkpoint), as along-edge channels do.
+  const neighbours = (i: number, j: number, type: string | null) => {
+    const a = centroid(cells[i].points);
+    const b = centroid(cells[j].points);
+    const via = new Map<string, number>();
+    for (const e of [...cellEdgeNodes[i], ...cellEdgeNodes[j]])
+      if (distToSegment(e.p, a, b) < SAME && dist(e.p, a) > SAME && dist(e.p, b) > SAME) via.set(e.key, dist(a, e.p));
+    const path = [centreKey.get(i)!, ...[...via].sort((x, y) => x[1] - y[1]).map(([key]) => key), centreKey.get(j)!];
+    for (let k = 0; k + 1 < path.length; k++) link(path[k], path[k + 1], type);
+  };
+
   if (no.center && (ch.centers || ch.diagonal)) {
     if (spec.shape === 'rect') {
       const at = (col: number, row: number) => (col >= 0 && row >= 0 && col < spec.cols && row < spec.rows ? centreKey.get(row * spec.cols + col) : undefined);
+      const index = (col: number, row: number) => row * spec.cols + col;
       for (let row = 0; row < spec.rows; row++)
         for (let col = 0; col < spec.cols; col++) {
           const here = at(col, row)!;
           if (ch.centers) {
-            const right = at(col + 1, row);
-            const down = at(col, row + 1);
-            if (right) link(here, right, ch.centersType);
-            if (down) link(here, down, ch.centersType);
+            if (col + 1 < spec.cols) neighbours(index(col, row), index(col + 1, row), ch.centersType);
+            if (row + 1 < spec.rows) neighbours(index(col, row), index(col, row + 1), ch.centersType);
           }
           if (ch.diagonal) {
             const dr = at(col + 1, row + 1);
@@ -213,7 +231,7 @@ export function generateGrid(spec: GridSpec): GeneratedGrid {
     } else if (ch.centers) {
       const centres = cells.map((c) => centroid(c.points));
       for (let i = 0; i < centres.length; i++)
-        for (let j = i + 1; j < centres.length; j++) if (neighbour(centres[i], centres[j])) link(centreKey.get(i)!, centreKey.get(j)!, ch.centersType);
+        for (let j = i + 1; j < centres.length; j++) if (neighbour(centres[i], centres[j])) neighbours(i, j, ch.centersType);
     }
   }
 
@@ -248,3 +266,6 @@ export function gridExtent(grid: GeneratedGrid): { w: number; h: number } {
   return { w: x1 - x0, h: y1 - y0 };
 }
 
+function midpoint(a: Pt, b: Pt): Pt {
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}

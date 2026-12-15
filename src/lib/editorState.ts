@@ -22,7 +22,7 @@ export const editor = createStore<EditorState>({ tool: 'select', snap: true, pla
 export const useEditor = editor.use;
 
 export const TOOLS: { tool: Tool; label: string; key: string; hint: string }[] = [
-  { tool: 'select', label: 'Select', key: 'V', hint: 'Select and move. Drag on empty space to select an area; Shift adds to the selection.' },
+  { tool: 'select', label: 'Select', key: 'V', hint: 'Click to select (inside a zone, the zone); drag a selection to move it, or empty space to select an area. Shift adds.' },
   { tool: 'zone', label: 'Zone', key: 'Z', hint: 'Drag out a zone: a board, a player area, a market.' },
   { tool: 'cell', label: 'Cell', key: 'C', hint: 'Click the corners of a cell, then click the first corner or press Return. Drag to draw a rectangle.' },
   { tool: 'node', label: 'Node', key: 'N', hint: 'Click a cell’s centre, edge or corner to place a node on it, or anywhere in a zone for a free node.' },
