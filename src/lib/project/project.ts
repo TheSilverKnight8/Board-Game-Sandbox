@@ -1,5 +1,6 @@
 import { bytesEqual, bytesToText, joinPath, textToBytes, type Platform } from '../platform';
 import { FOLDERS, MANIFEST_FILE, ProjectError, newManifest, parseManifest, safeFolderName, serializeManifest, type Manifest } from './format';
+import type { Unit } from '../board/units';
 import { packFiles, unpackFiles } from './pack';
 
 /**
@@ -39,8 +40,8 @@ function fromFiles(root: string, files: Map<string, Uint8Array>): Project {
 }
 
 /** Makes a new project in a new folder named after the game, inside `parent`. */
-export async function createProject(platform: Platform, parent: string, name: string): Promise<Project> {
-  const manifest = newManifest(name);
+export async function createProject(platform: Platform, parent: string, name: string, unit: Unit = 'cm'): Promise<Project> {
+  const manifest = newManifest(name, unit);
   const root = joinPath(parent, safeFolderName(manifest.name));
   const info = await platform.pathInfo(root);
   if (info.exists && !(info.isDir && info.isEmpty)) throw new ProjectError(`${root} already exists. Choose another name or location.`);

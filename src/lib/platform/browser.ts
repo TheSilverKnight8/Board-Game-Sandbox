@@ -88,4 +88,8 @@ export const browserPlatform: Platform = {
   async defaultLocation() {
     return '/Projects';
   },
+
+  async libraryFolder() {
+    return '/Library/Board Game Design Sandbox/library';
+  },
 };

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CroswellMark } from './graphics/Logo';
 import { IconButton } from './components/ui';
 import { sendPanelAction, startPanelClient } from './lib/desktop/panelWindows';
+import { historyKey } from './lib/keys';
 import { PANELS } from './lib/layout';
 import type { PanelId, PanelView } from './lib/store';
 import { RemotePanelProvider } from './panels/context';
@@ -14,6 +15,17 @@ export function FloatingPanelApp({ id }: { id: PanelId }) {
   useEffect(() => {
     startPanelClient(id, setView);
   }, [id]);
+  // Undo and redo work from a floating panel too; the main window keeps the history.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const history = historyKey(e);
+      if (!history) return;
+      e.preventDefault();
+      sendPanelAction({ type: history });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const Panel = PANEL_COMPONENTS[id];
   return (
     <div className="flex h-full flex-col bg-bg">

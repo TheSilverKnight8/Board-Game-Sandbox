@@ -6,7 +6,9 @@ What the sandbox does is in [`SPEC.md`](SPEC.md) (Caleb's spec). It is built in 
 
 ## Where it is
 
-Stage 1 of 11: the workspace (the board canvas with the project tree, properties, and console and log docked around it, each able to float in a window of its own), project folders with saving, packing and unpacking, and the Mac app with updates.
+Stage 2 of 11: the board editor. Zones laid out on one table at their physical size, in centimetres or inches; cells of any shape, drawn by hand or generated as hex and rectangle grids; nodes on cell centres, edges and corners, or free; channels between nodes and zones; node and channel types; snapping, undo and redo; saved layouts and path presets, in the project and in a library every project shares.
+
+Stage 1 built the workspace (the board canvas with the project tree, properties, and console and log docked around it, each able to float in a window of its own), project folders with saving, packing and unpacking, and the Mac app with updates.
 
 ## Install
 
@@ -33,9 +35,10 @@ Checks: `npm run typecheck`, `npm run build`, `npm test` (Playwright).
 
 ```
 My Game/
-  manifest.json      the game's name and the format version
-  boards/            boards: zones, cells, nodes and channels (JSON)
-  types/             node and channel types (JSON)
+  manifest.json      the game's name, the format version, the unit and the snapping step
+  boards/            one zone per pair of files: <zone>.json (the logical layout)
+                     and <zone>.layout.json (where everything is); saved/ holds saved layouts
+  types/             node/ and channel/ types (JSON)
   templates/         component templates (JSON)
   rules/             rules (script files)
   tables/            data tables (CSV)

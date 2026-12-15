@@ -1,14 +1,22 @@
 import { useState } from 'react';
 import { FolderOpen } from 'lucide-react';
 import { platform, joinPath } from '../lib/platform';
+import { UNIT_LABEL, type Unit } from '../lib/board/units';
 import { safeFolderName } from '../lib/project/format';
 import { DialogFrame } from './dialogs';
-import { Button, Input } from './ui';
+import { Button, Input, Segmented } from './ui';
 
-/** New project: the game's name and where its folder goes. */
-export function NewProjectDialog({ location: initial, close }: { location: string; close: (v: { name: string; location: string } | null) => void }) {
+export interface NewProjectAnswer {
+  name: string;
+  location: string;
+  unit: Unit;
+}
+
+/** New project: the game's name, where its folder goes, and the unit lengths are shown in. */
+export function NewProjectDialog({ location: initial, close }: { location: string; close: (v: NewProjectAnswer | null) => void }) {
   const [name, setName] = useState('Untitled game');
   const [location, setLocation] = useState(initial);
+  const [unit, setUnit] = useState<Unit>('cm');
   const folder = joinPath(location, safeFolderName(name));
   return (
     <DialogFrame title="New project" className="max-w-lg">
@@ -16,7 +24,7 @@ export function NewProjectDialog({ location: initial, close }: { location: strin
         className="mt-4 space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) close({ name: name.trim(), location });
+          if (name.trim()) close({ name: name.trim(), location, unit });
         }}
       >
         <div>
@@ -40,6 +48,13 @@ export function NewProjectDialog({ location: initial, close }: { location: strin
               <FolderOpen className="size-4" />
               Choose
             </Button>
+          </div>
+        </div>
+        <div>
+          <span className="label-caps text-muted">Measure in</span>
+          <div className="mt-1.5 flex items-center gap-3">
+            <Segmented<Unit> value={unit} onChange={setUnit} options={[{ value: 'cm', label: UNIT_LABEL.cm }, { value: 'in', label: UNIT_LABEL.in }]} />
+            <span className="text-sm text-muted">Can be changed any time.</span>
           </div>
         </div>
         <p className="text-sm text-muted">

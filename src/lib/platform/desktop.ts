@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { documentDir, homeDir } from '@tauri-apps/api/path';
+import { appDataDir, documentDir, homeDir, join } from '@tauri-apps/api/path';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { base64ToBytes, bytesToBase64 } from './bytes';
 import type { FileEntry, PathInfo, Platform } from './types';
@@ -52,5 +52,10 @@ export const desktopPlatform: Platform = {
   async defaultLocation() {
     // Documents, or the home folder if the system does not say where Documents is.
     return documentDir().catch(() => homeDir());
+  },
+
+  async libraryFolder() {
+    // ~/Library/Application Support/com.croswellindustries.boardgamedesignsandbox/library
+    return join(await appDataDir(), 'library');
   },
 };

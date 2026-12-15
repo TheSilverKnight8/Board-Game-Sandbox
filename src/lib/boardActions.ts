@@ -1,0 +1,250 @@
+import { createElement } from 'react';
+import { choose, openDialog, promptText } from '../components/dialogs';
+import { GridDialog } from '../components/GridDialog';
+import { readBoard, writeBoard } from './board/files';
+import { libraryChannelTypeBytes, libraryChannelTypeFile, libraryLayoutBytes, libraryLayoutFile, readLibrary } from './board/library';
+import { indexOf, type BoardDoc } from './board/model';
+import { applyOp, layoutTypes, OpError, type BoardOp } from './board/ops';
+import type { GridSpec } from './board/generate';
+import { editor } from './editorState';
+import { joinPath, platform } from './platform';
+import { bytesEqual, textToBytes } from './platform/bytes';
+import { MANIFEST_FILE, serializeManifest } from './project/format';
+import { idKind } from './project/ids';
+import type { Project } from './project/project';
+import { app, errorText, log, type Selection } from './store';
+
+/**
+ * Board edits, undo and redo, and the library, for the store. Every edit goes through
+ * `edit`: the board changes, its files in the project are rewritten (only those that
+ * changed differ), and the old board is kept for undo.
+ */
+
+const HISTORY_LIMIT = 200;
+
+function keepSet(): Set<string> {
+  return new Set(app.get().boardBroken.map((b) => b.path));
+}
+
+/** The project's files with the board written in, and the manifest in its current version. */
+function filesFor(p: Project, doc: BoardDoc): Map<string, Uint8Array> {
+  const files = writeBoard(p.files, doc, keepSet());
+  const manifest = textToBytes(serializeManifest(p.manifest));
+  const old = files.get(MANIFEST_FILE);
+  if (!old || !bytesEqual(old, manifest)) files.set(MANIFEST_FILE, manifest);
+  return files;
+}
+
+export function selectionFor(ids: string[]): Selection {
+  if (ids.length === 0) return null;
+  if (ids.length === 1) {
+    const kind = idKind(ids[0]);
+    if (kind === 'node_type' || kind === 'channel_type') return { kind: 'type', id: ids[0] };
+    if (kind === 'layout') return { kind: 'layout', id: ids[0] };
+  }
+  return { kind: 'board', ids };
+}
+
+/** Drops what no longer exists from a selection. */
+function prune(sel: Selection, doc: BoardDoc): Selection {
+  const index = indexOf(doc);
+  if (sel?.kind === 'board') {
+    const ids = sel.ids.filter((id) => index.entities.has(id));
+    if (ids.length === sel.ids.length) return sel;
+    return ids.length ? { kind: 'board', ids } : null;
+  }
+  if (sel?.kind === 'type' && !index.nodeTypes.has(sel.id) && !index.channelTypes.has(sel.id)) return null;
+  if (sel?.kind === 'layout' && !doc.layouts.some((l) => l.id === sel.id)) return null;
+  return sel;
+}
+
+/** Makes a board edit. Returns false when it could not be made (the console says why). */
+export function edit(op: BoardOp): boolean {
+  const s = app.get();
+  if (!s.project || !s.board) return false;
+  let r;
+  try {
+    r = applyOp(s.board, op);
+  } catch (e) {
+    log('warn', errorText(e));
+    if (!(e instanceof OpError)) console.error(e);
+    return false;
+  }
+  if (r.doc === s.board) {
+    if (r.select) app.set({ selection: selectionFor(r.select) });
+    if (r.message) log(r.tone ?? 'info', r.message);
+    return true;
+  }
+  app.set({
+    board: r.doc,
+    project: { ...s.project, files: filesFor(s.project, r.doc) },
+    history: { past: [...s.history.past, s.board].slice(-HISTORY_LIMIT), future: [] },
+    selection: r.select ? selectionFor(r.select) : prune(s.selection, r.doc),
+  });
+  if (r.message) log(r.tone ?? 'ok', r.message);
+  return true;
+}
+
+function travel(back: boolean) {
+  const s = app.get();
+  if (!s.project || !s.board) return;
+  const from = back ? s.history.past : s.history.future;
+  if (from.length === 0) return;
+  const doc = from[from.length - 1];
+  const rest = from.slice(0, -1);
+  app.set({
+    board: doc,
+    project: { ...s.project, files: filesFor(s.project, doc) },
+    history: back ? { past: rest, future: [...s.history.future, s.board] } : { past: [...s.history.past, s.board], future: rest },
+    selection: prune(s.selection, doc),
+  });
+}
+
+export const undo = () => travel(true);
+export const redo = () => travel(false);
+
+/** Reads the board of a project that has just opened, and reports files that could not be read. */
+export function loadBoard(project: Project) {
+  const { doc, broken, warnings } = readBoard(project.files);
+  app.set({ board: doc, boardBroken: broken, history: { past: [], future: [] } });
+  for (const b of broken) log('warn', `${b.path} could not be read and is left as it is: ${b.problem}`);
+  for (const w of warnings) log('warn', w);
+  editor.set((e) => ({ placing: null, tool: 'select', fitRequest: e.fitRequest + 1 }));
+}
+
+export function clearBoard() {
+  app.set({ board: null, boardBroken: [], history: { past: [], future: [] } });
+  editor.set({ placing: null, tool: 'select' });
+}
+
+// ---------------------------------------------------------------------------------
+// Things that ask first
+
+export async function openGenerator(zoneId: string) {
+  const s = app.get();
+  const zone = s.board?.zones.find((z) => z.id === zoneId);
+  if (!s.project || !s.board || !zone) return;
+  const spec = await openDialog<GridSpec>((close) =>
+    createElement(GridDialog, { zone, unit: s.project!.manifest.unit, nodeTypes: s.board!.nodeTypes, channelTypes: s.board!.channelTypes, close }),
+  );
+  if (spec) edit({ op: 'generate', zone: zoneId, spec });
+}
+
+export async function saveLayout(ids: string[]) {
+  const name = await promptText('Save as a layout', 'Layout name', 'Saved layout', 'Save');
+  if (name && name.trim()) edit({ op: 'save-layout', ids, name });
+}
+
+export function placeLayout(layout: string) {
+  editor.set({ placing: { layout, degrees: 0 }, tool: 'select' });
+  log('info', 'Click in a zone to place the layout. [ and ] turn it; Escape stops.');
+}
+
+export async function deleteType(id: string) {
+  const s = app.get();
+  if (!s.board) return;
+  const index = indexOf(s.board);
+  const type = index.nodeTypes.get(id) ?? index.channelTypes.get(id);
+  if (!type) return;
+  const uses = s.board.zones.reduce((n, z) => n + z.nodes.filter((x) => x.type === id).length + z.channels.filter((x) => x.type === id).length, 0);
+  if (uses > 0) {
+    const ok = await choose(
+      `Delete “${type.name}”?`,
+      `${uses} ${uses === 1 ? 'thing uses' : 'things use'} this type. They will have no type.`,
+      [
+        { label: 'Cancel', value: false, variant: 'ghost' },
+        { label: 'Delete', value: true, variant: 'danger' },
+      ],
+      false,
+    );
+    if (!ok) return;
+  }
+  edit({ op: 'delete-type', id });
+}
+
+// ---------------------------------------------------------------------------------
+// The library
+
+export async function loadLibrary() {
+  try {
+    const root = await platform.libraryFolder();
+    const info = await platform.pathInfo(root);
+    const entries = info.isDir ? await platform.readTree(root) : [];
+    const library = readLibrary(entries);
+    app.set({ library });
+    for (const f of library.broken) log('warn', `The library file ${f} could not be read and is left as it is.`);
+  } catch (e) {
+    log('warn', `Could not read the library: ${errorText(e)}`);
+  }
+}
+
+/** Copies a saved layout or a channel type (a path preset) from the project into the library. */
+export async function addToLibrary(id: string) {
+  const s = app.get();
+  if (!s.board) return;
+  const root = await platform.libraryFolder();
+  let file: string;
+  let bytes: Uint8Array;
+  let name: string;
+  const layout = s.board.layouts.find((l) => l.id === id);
+  const type = indexOf(s.board).channelTypes.get(id);
+  if (layout) {
+    file = libraryLayoutFile(layout);
+    bytes = libraryLayoutBytes(layout, layoutTypes(s.board, layout));
+    name = layout.name;
+  } else if (type) {
+    file = libraryChannelTypeFile(type);
+    bytes = libraryChannelTypeBytes(type);
+    name = type.name;
+  } else return;
+  const there = s.library.layouts.some((l) => l.file === file) || s.library.channelTypes.some((t) => t.file === file);
+  if (there) {
+    const ok = await choose(
+      'Replace it in the library?',
+      `The library already has ${file}. Replacing it changes it for every project that takes it in from now on.`,
+      [
+        { label: 'Cancel', value: false, variant: 'ghost' },
+        { label: 'Replace', value: true, variant: 'primary' },
+      ],
+      false,
+    );
+    if (!ok) return;
+  }
+  try {
+    await platform.writeFile(joinPath(root, file), bytes);
+    await loadLibrary();
+    log('ok', `Copied “${name}” to the library.`);
+  } catch (e) {
+    log('error', `Could not copy to the library: ${errorText(e)}`);
+  }
+}
+
+/** Copies a library entry into the project. */
+export function takeFromLibrary(file: string) {
+  const lib = app.get().library;
+  const layout = lib.layouts.find((l) => l.file === file);
+  const type = lib.channelTypes.find((t) => t.file === file);
+  if (layout) edit({ op: 'import-layout', layout: layout.layout, types: layout.types });
+  else if (type) edit({ op: 'import-channel-type', type: type.type });
+}
+
+export async function removeFromLibrary(file: string) {
+  const ok = await choose(
+    'Remove it from the library?',
+    `${file} goes from the library. Projects that already took it in keep their copies.`,
+    [
+      { label: 'Cancel', value: false, variant: 'ghost' },
+      { label: 'Remove', value: true, variant: 'danger' },
+    ],
+    false,
+  );
+  if (!ok) return;
+  try {
+    await platform.removeFile(joinPath(await platform.libraryFolder(), file));
+    if (app.get().selection?.kind === 'library') app.set({ selection: null });
+    await loadLibrary();
+    log('ok', `Removed ${file} from the library.`);
+  } catch (e) {
+    log('error', `Could not remove it: ${errorText(e)}`);
+  }
+}

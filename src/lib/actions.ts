@@ -1,11 +1,15 @@
 import { createElement } from 'react';
 import { choose, openDialog } from '../components/dialogs';
-import { NewProjectDialog } from '../components/NewProjectDialog';
+import { NewProjectDialog, type NewProjectAnswer } from '../components/NewProjectDialog';
+import { addToLibrary, clearBoard, deleteType, edit, loadBoard, loadLibrary, openGenerator, placeLayout, redo, removeFromLibrary, saveLayout, takeFromLibrary, undo } from './boardActions';
+import { editor } from './editorState';
 import { PACK_EXTENSION } from '../config';
 import { dockPanel } from './layout';
 import { joinPath, parentPath, platform } from './platform';
 import { createProject, isDirty, openProject, packProject, saveProject, unpackProject, type Project } from './project/project';
 import { app, errorText, log, renameProject, type PanelAction } from './store';
+import { withManifest } from './project/project';
+import { defaultSnap } from './board/units';
 
 /**
  * What the menus, Home and the workspace's buttons do. Anything that would lose unsaved
@@ -27,6 +31,8 @@ function opened(project: Project, how: 'Created' | 'Opened' | 'Unpacked') {
   lastLocation = parentPath(project.root);
   app.set({ project, selection: { kind: 'project' }, homeError: null, console: [] });
   log('ok', `${how} “${project.manifest.name}” ${how === 'Opened' ? 'from' : 'at'} ${project.root}`);
+  loadBoard(project);
+  void loadLibrary();
 }
 
 function failed(what: string, e: unknown) {
@@ -60,10 +66,10 @@ export async function settleUnsaved(doing: string): Promise<boolean> {
 export async function newProject() {
   if (!(await settleUnsaved('Starting a new project'))) return;
   const location = lastLocation ?? (await platform.defaultLocation());
-  const answer = await openDialog<{ name: string; location: string }>((close) => createElement(NewProjectDialog, { location, close }));
+  const answer = await openDialog<NewProjectAnswer>((close) => createElement(NewProjectDialog, { location, close }));
   if (!answer) return;
   try {
-    const project = await withBusy('Creating the project', () => createProject(platform, answer.location, answer.name));
+    const project = await withBusy('Creating the project', () => createProject(platform, answer.location, answer.name, answer.unit));
     opened(project, 'Created');
   } catch (e) {
     failed('Could not create the project', e);
@@ -161,6 +167,7 @@ export async function closeProject(): Promise<boolean> {
   if (!app.get().project) return true;
   if (!(await settleUnsaved('Closing'))) return false;
   app.set({ project: null, selection: null, console: [] });
+  clearBoard();
   return true;
 }
 
@@ -181,8 +188,58 @@ export function dispatchPanelAction(action: PanelAction) {
     case 'dock':
       dockPanel(action.panel);
       break;
+    case 'set-unit': {
+      const p = app.get().project;
+      if (p && p.manifest.unit !== action.unit) {
+        // The snapping step follows the unit while it is the old unit's default (0.5 cm or 1/8 in).
+        const snap = Math.abs(p.manifest.snap - defaultSnap(p.manifest.unit)) < 1e-9 ? defaultSnap(action.unit) : p.manifest.snap;
+        app.set({ project: withManifest(p, { ...p.manifest, unit: action.unit, snap }) });
+      }
+      break;
+    }
+    case 'set-snap': {
+      const p = app.get().project;
+      if (p && action.snap > 0 && Number.isFinite(action.snap)) app.set({ project: withManifest(p, { ...p.manifest, snap: action.snap }) });
+      break;
+    }
+    case 'edit':
+      edit(action.op);
+      break;
+    case 'undo':
+      undo();
+      break;
+    case 'redo':
+      redo();
+      break;
+    case 'generate':
+      void openGenerator(action.zone);
+      break;
+    case 'save-layout':
+      void saveLayout(action.ids);
+      break;
+    case 'place-layout':
+      placeLayout(action.layout);
+      break;
+    case 'delete-type':
+      void deleteType(action.id);
+      break;
+    case 'library-add':
+      void addToLibrary(action.id);
+      break;
+    case 'library-take':
+      takeFromLibrary(action.file);
+      break;
+    case 'library-remove':
+      void removeFromLibrary(action.file);
+      break;
+    case 'show':
+      editor.set((e) => ({ showRequest: { ids: action.ids, n: (e.showRequest?.n ?? 0) + 1 } }));
+      break;
   }
 }
+
+/** Actions that open a dialog in the main window, which a floating panel's window brings forward. */
+export const ASKS_IN_MAIN_WINDOW: ReadonlySet<PanelAction['type']> = new Set(['generate', 'save-layout', 'delete-type', 'library-add', 'library-remove']);
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} bytes`;

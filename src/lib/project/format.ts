@@ -1,3 +1,5 @@
+import { UNITS, defaultSnap, type Unit } from '../board/units';
+
 /**
  * The project folder (SPEC: Project files and assets): a manifest file, then a folder
  * for each kind of content. Data files are JSON, rules are script files, data tables
@@ -11,7 +13,7 @@ export const PROJECT_FORMAT = 'board-game-design-sandbox';
  * this and teaching `upgradeManifest` to bring older projects forward. Never break an
  * older project.
  */
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 
 export const MANIFEST_FILE = 'manifest.json';
 
@@ -42,17 +44,21 @@ export interface Manifest {
   version: number;
   /** The game's name. */
   name: string;
+  /** How lengths are shown and typed (version 2). Lengths are stored in millimetres. */
+  unit: Unit;
+  /** The board editor's snapping step, in millimetres (version 2). */
+  snap: number;
 }
 
 export class ProjectError extends Error {}
 
-export function newManifest(name: string): Manifest {
-  return { format: PROJECT_FORMAT, version: FORMAT_VERSION, name: name.trim() || 'Untitled game' };
+export function newManifest(name: string, unit: Unit = 'cm'): Manifest {
+  return { format: PROJECT_FORMAT, version: FORMAT_VERSION, name: name.trim() || 'Untitled game', unit, snap: defaultSnap(unit) };
 }
 
 /** The manifest as saved: fixed key order and a final newline, so git diffs stay small. */
 export function serializeManifest(m: Manifest): string {
-  return JSON.stringify({ format: m.format, version: m.version, name: m.name }, null, 2) + '\n';
+  return JSON.stringify({ format: m.format, version: m.version, name: m.name, unit: m.unit, snap: Math.round(m.snap * 1000) / 1000 }, null, 2) + '\n';
 }
 
 /** Reads a manifest, defensively. Older versions are brought forward; newer ones are refused. */
@@ -73,10 +79,16 @@ export function parseManifest(text: string): Manifest {
   return upgradeManifest(obj, version);
 }
 
-/** Brings a manifest of any older version up to FORMAT_VERSION. Version 1 is the first. */
-function upgradeManifest(obj: Record<string, unknown>, _version: number): Manifest {
+/**
+ * Brings a manifest of any older version up to FORMAT_VERSION.
+ * Version 1 (Stage 1): format, version, name.
+ * Version 2 (Stage 2): adds the unit (centimetres for older projects) and the snapping step.
+ */
+function upgradeManifest(obj: Record<string, unknown>, version: number): Manifest {
   const name = typeof obj.name === 'string' && obj.name.trim() !== '' ? obj.name : 'Untitled game';
-  return { format: PROJECT_FORMAT, version: FORMAT_VERSION, name };
+  const unit: Unit = version >= 2 && UNITS.includes(obj.unit as Unit) ? (obj.unit as Unit) : 'cm';
+  const snap = version >= 2 && typeof obj.snap === 'number' && Number.isFinite(obj.snap) && obj.snap > 0 ? obj.snap : defaultSnap(unit);
+  return { format: PROJECT_FORMAT, version: FORMAT_VERSION, name, unit, snap };
 }
 
 /** Which of the project's folders a file is in, if any. */

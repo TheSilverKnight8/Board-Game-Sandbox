@@ -1,25 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-
-/** Reads a file from the app's in-memory folders. */
-function readFile(page: Page, path: string) {
-  return page.evaluate((p) => {
-    const disk = (window as unknown as { __bgds: { disk: { files: Map<string, Uint8Array> } } }).__bgds.disk;
-    const data = disk.files.get(p);
-    return data ? new TextDecoder().decode(data) : null;
-  }, path);
-}
-
-async function start(page: Page) {
-  await page.goto('/');
-  await page.waitForFunction(() => '__bgds' in window);
-}
-
-async function newProject(page: Page, name = 'Island Test') {
-  await page.getByRole('button', { name: 'New project' }).click();
-  await page.getByLabel('Game name').fill(name);
-  await page.getByRole('button', { name: 'Create' }).click();
-  await expect(page.getByTestId('project-name')).toHaveText(name);
-}
+import { expect, test } from '@playwright/test';
+import { newProject, readFile, start } from './helpers';
 
 test('Home shows the app, its three ways in, and the full logo', async ({ page }) => {
   await start(page);
@@ -31,12 +11,13 @@ test('Home shows the app, its three ways in, and the full logo', async ({ page }
 test('a new project opens in the workspace with its folders in the tree', async ({ page }) => {
   await start(page);
   await newProject(page);
-  for (const [key, label] of [['boards', 'Boards'], ['types', 'Types'], ['templates', 'Templates'], ['rules', 'Rules'], ['tables', 'Data tables'], ['assets', 'Assets']]) await expect(page.getByTestId(`tree-folder-${key}`)).toContainText(label);
+  for (const [key, label] of [['zones', 'Zones'], ['layouts', 'Saved layouts'], ['node-types', 'Node types'], ['channel-types', 'Channel types']]) await expect(page.getByTestId(`tree-group-${key}`)).toContainText(label);
+  for (const [key, label] of [['templates', 'Templates'], ['rules', 'Rules'], ['tables', 'Data tables'], ['assets', 'Assets']]) await expect(page.getByTestId(`tree-folder-${key}`)).toContainText(label);
   await expect(page.getByTestId('console')).toContainText('Created “Island Test” at /Projects/Island Test');
   await expect(page.getByTestId('board-canvas')).toBeVisible();
   // The C mark, not the full logo, away from Home.
   await expect(page.getByRole('img', { name: 'Croswell Industries', exact: true })).toBeVisible();
-  expect(JSON.parse((await readFile(page, '/Projects/Island Test/manifest.json'))!)).toEqual({ format: 'board-game-design-sandbox', version: 1, name: 'Island Test' });
+  expect(JSON.parse((await readFile(page, '/Projects/Island Test/manifest.json'))!)).toEqual({ format: 'board-game-design-sandbox', version: 2, name: 'Island Test', unit: 'cm', snap: 5 });
 });
 
 test('a change shows as unsaved until Cmd+S saves it', async ({ page }) => {

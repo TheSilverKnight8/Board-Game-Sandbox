@@ -1,7 +1,7 @@
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { dispatchPanelAction } from '../actions';
+import { ASKS_IN_MAIN_WINDOW, dispatchPanelAction } from '../actions';
 import { PANELS, PANEL_IDS, dockPanel, layout, setFloatingRect, type Rect } from '../layout';
 import { app, log, panelView, type PanelAction, type PanelId, type PanelView } from '../store';
 
@@ -80,7 +80,11 @@ export function startPanelHost() {
     last = view;
     void emit('panel-view', view);
   });
-  void listen<PanelAction>('panel-action', (e) => dispatchPanelAction(e.payload));
+  void listen<PanelAction>('panel-action', (e) => {
+    // Questions and dialogs open in the main window, so bring it to the front for them.
+    if (ASKS_IN_MAIN_WINDOW.has(e.payload.type)) void getCurrentWindow().setFocus();
+    dispatchPanelAction(e.payload);
+  });
   void listen('panel-ready', () => void emit('panel-view', panelView()));
   void listen<{ id: PanelId; rect: Rect }>('panel-rect', (e) => setFloatingRect(e.payload.id, e.payload.rect));
 

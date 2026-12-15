@@ -26,8 +26,16 @@ if (isDesktop) {
 
 // Development only: lets the automated tests look inside the running app.
 if (import.meta.env.DEV && !isDesktop) {
-  void Promise.all([import('./lib/platform/browser'), import('./lib/store'), import('./lib/layout'), import('./lib/actions')]).then(([disk, store, layout, actions]) => {
-    (window as unknown as Record<string, unknown>).__bgds = { disk: disk.memoryDisk, app: store.app, layout: layout.layout, actions };
+  void Promise.all([
+    import('./lib/platform/browser'),
+    import('./lib/store'),
+    import('./lib/layout'),
+    import('./lib/actions'),
+    import('./lib/boardActions'),
+    import('./lib/editorState'),
+    import('./workspace/BoardCanvas'),
+  ]).then(([disk, store, layout, actions, board, editorState, canvas]) => {
+    (window as unknown as Record<string, unknown>).__bgds = { disk: disk.memoryDisk, app: store.app, layout: layout.layout, actions, board, editor: editorState.editor, canvas: canvas.canvasProbe };
   });
 }
 

@@ -7,7 +7,7 @@
 Macro to micro, with a test checkpoint at the end of each stage. Each stage starts with its open questions for Caleb. The plan can change as the build goes. (SPEC's "Next steps" says there is no fixed build order; Caleb chose to keep a full plan anyway.)
 
 1. **Foundation:** the workspace (the board canvas behind docked windows that can float: project tree, properties, console and log); the project format (manifest, folders, JSON, CSV and script files, stable IDs that update on rename); new, open, save, pack and unpack; the Mac app, its updates and its releases; tests and workflows. **(built)**
-2. **Board:** zones, cells of any polygon, nodes on centers, edges and vertices, channels, node and channel types with fixed properties, hex and square generators, snapping, saved cell layouts and path presets, the physical and logical layouts kept apart.
+2. **Board:** zones, cells of any polygon, nodes on centers, edges and vertices, channels, node and channel types with fixed properties, hex and square generators, snapping, saved cell layouts and path presets, the physical and logical layouts kept apart. **(built)**
 3. **Things:** the one base object, faces, visibility and ownership, resources as counts on nodes, the component editor with templates, data tables with CSV import, assets by ID, placeholder art.
 4. **Time and playtest:** nestable stages, actor modes, stage ends, the event system with response windows, the history log, game end and victory checks; playtest mode (every seat hotseat with pass-the-device and per-player views, inspect, step through the log, set the seed, force a draw or roll). Rules here are properties only.
 5. **The language:** parser, type checker and interpreter; `on`, `before` and `after` rules; dot paths and the query syntax; ask-the-player pauses, loop cap, seeded randomness; the text editor with live errors and autocomplete; scripts on types. The keyword list comes to Caleb for approval.
@@ -55,7 +55,7 @@ Templates and presets are marked "planned" in SPEC; they are in stages 2 and 3 b
 | Item | Choice |
 | --- | --- |
 | Layout | `manifest.json`, then `boards/`, `types/`, `templates/` (data files), `rules/` (script files), `tables/` (CSV) and `assets/`, as SPEC lists them. New projects get all six folders. |
-| Manifest | `{ "format": "board-game-design-sandbox", "version": 1, "name": "…" }`, two-space JSON with a final newline and a fixed key order, so git diffs stay small. A manifest from a newer app is refused with a message, never read wrongly. |
+| Manifest | `{ "format": "board-game-design-sandbox", "version": 1, "name": "…" }` (version 2 since Stage 2, below), two-space JSON with a final newline and a fixed key order, so git diffs stay small. A manifest from a newer app is refused with a message, never read wrongly. |
 | Where a new project goes | A new folder named after the game inside the chosen location (Documents at first, then the last location used). A folder that already holds files is never used. |
 | Renaming the game | Changes the manifest's name only; the folder keeps its name. |
 | Saving | Cmd+S (or the Save button) writes only the files that changed and deletes the ones that went. Each file is written to a temporary file beside it and then swapped in, so a failed save never leaves half a file. Hidden files and folders (`.git`, `.DS_Store`) are never read or written. |
@@ -76,11 +76,11 @@ Templates and presets are marked "planned" in SPEC; they are in stages 2 and 3 b
 | Item | Choice |
 | --- | --- |
 | Frame | A top bar (the app mark, the game's name, the unsaved marker, Save, Pack, Close), the workspace, and the slim stripe with the C mark along the bottom. |
-| Board canvas | Fills the workspace behind the docks. Stage 1 has an empty board with a dot grid and the origin marked: two-finger scrolling pans, pinching (or Cmd+wheel) zooms, dragging pans; the zoom readout resets the view. |
+| Board canvas | Fills the workspace behind the docks. Stage 1 has an empty board with a dot grid and the origin marked: two-finger scrolling pans, pinching (or Cmd+wheel) zooms, dragging pans; the zoom readout resets the view. (Stage 2 makes it the board editor, below.) |
 | Docks | Project tree on the left, properties on the right, console and log along the bottom between them. Each resizes by its inner edge (within set limits). |
 | Floating | Drag a panel's header out of its dock (more than 24 points past its edge) and let go: it becomes a Mac window of its own where it was let go, and can go on another screen. The header's float button does the same without dragging. Let go inside its own dock, it stays. Its Dock button, or closing its window, docks it again; **Window > Dock All Panels** docks them all. Floating windows close with the project and come back where they were with the next one. |
 | What is remembered | Dock sizes and which panels float, and where: for the app, not per project, between launches. |
-| Project tree | The project, then its six folders and the files in each. An empty folder shows the stage that starts filling it. Files outside the six folders (a README, say) are listed under Other files. |
+| Project tree | (Stage 2 replaces the Boards and Types folders with the board's zones and types, below.) The project, then its six folders and the files in each. An empty folder shows the stage that starts filling it. Files outside the six folders (a README, say) are listed under Other files. |
 | Properties | The project: its name (editable; Return or leaving the field keeps it, Escape puts it back), folder, format version and whether it is saved. A folder: what it holds, its path and its files. A file: its path and size. |
 | Console and log | One panel with two tabs. Console: the editor's messages with times (opened, saved, packed, errors); it clears when a project opens. Log: the history log, which fills once games run in playtest (Stage 4). |
 | Menus | The Mac menu bar: the app menu (About, Check for Updates…, Hide, Quit), File (New Project… Cmd+N, Open Project Folder… Cmd+O, Open Packed Project… Shift+Cmd+O, Save Cmd+S, Pack Project…, Close Project), Edit (so copy, paste and undo work in text fields), Window. The shortcuts work from floating panel windows too. |
@@ -96,12 +96,93 @@ Templates and presets are marked "planned" in SPEC; they are in stages 2 and 3 b
 - **Pack as saved**, besides Save and pack, when packing with unsaved changes.
 - **The zoom readout** on the board canvas, which resets the view.
 
+## Stage 2: Board
+
+### Caleb's answers (Stage 2)
+
+| Question | Answer |
+| --- | --- |
+| Zones on the canvas | All on one canvas: "a visual representation of the size and intended layout of the physical game". |
+| Nodes and cells | Cells optional: a node can stand free, off any cell. |
+| Generators | Cells plus options (nodes and channels as chosen). Square and hex are not the only cell types; the games to accommodate are the reference set in `SPEC.md`. |
+| Saved layouts and path presets | Both: kept in the project, and in a library every project can take from. |
+| Units | Centimetres and inches. |
+| Channels between zones | Zones can be channel ends too. |
+| Undo in the board editor | Yes, undo and redo. |
+| The plan | "Start Stage 2" on the plan: a hex generator, a rectangle generator, hand-drawn polygons, free nodes and channels, saved layouts placed as movable, turnable pieces, and **Connect touching cells** (offered as an addition; kept, since it was not dropped). Lengths stored in millimetres; each project in cm or in; a snapping step of 0.5 cm or ⅛ in that can be changed. |
+
+**What the reference set needs of a board** (recorded as shapes only; the games stay out of this repository): flat-top and pointy-top hex grids; square grids with orthogonal and diagonal moves; grids of rectangular spaces with gaps between them (cards and tiles laid out); point-to-point maps (nodes and channels with no cells); tiles placed next to each other into a map; and nodes on cell edges and corners. None needs a triangle grid. Hand-drawn polygons cover any other shape.
+
+### The board
+
+| Item | Choice |
+| --- | --- |
+| The table | Every zone lies on one table at its physical size (Caleb). Lengths are kept in millimetres; the project's unit only sets how they are shown and typed, so switching units loses nothing. A length can be typed in either unit: `2.5`, `25mm`, `1 1/8 in`, `3"`. |
+| Zones | A named rectangle on the table: a board, a player area, a market. It holds its cells, its nodes and the channels that start in it. Moving a zone moves what it holds; resizing it does not. A cell or free node moved into another zone joins that zone. |
+| Cells | Polygons of three or more corners. A cell's colour is its own, or else its centre node's type colour. |
+| Nodes | A point at a cell's centre, the middle of one of its edges, one of its corners, or free (Caleb: cells optional). A node on a corner or edge that touching cells share sits on all of them in the logical layout. Deleting a cell hands its shared nodes to a cell that still has the spot. Optional name (a city's name, say). |
+| Channels | Join two nodes, a node and a zone, or two zones (Caleb). Each is shown to players or not: whether it is drawn is part of the physical layout (SPEC: what the player sees is stored apart from the logical layout). |
+| Types | Node types and channel types, each with a name, an ID and a colour. A channel type also has a direction (both ways or one way) and an angle (any, orthogonal or diagonal) (SPEC: direction, one-way, orthogonal versus diagonal). Which pieces and actions a type allows or blocks needs things (Stage 3) and actions (Stage 4); scripts on types come with the language (Stage 5). |
+| IDs | `zone.main_board`; cells, nodes and channels numbered after their zone: `cell.main_board_12`, `node.main_board_3`. Types and saved layouts are named: `node_type.land`, `layout.quad`. Any ID can be renamed in its properties; every reference follows. |
+| Physical and logical | Kept in separate files (SPEC): the logical file says which cells, nodes and channels there are, which cells each node sits on, and what each channel joins; the layout file says where everything is and how it looks. |
+
+### Board files
+
+| File | Holds |
+| --- | --- |
+| `boards/<zone>.json` | The logical layout: `id`, `name`, the cell IDs, the nodes (`id`, `name`, `type`, the `cells` they sit on) and the channels (`id`, `type`, `from`, `to`). |
+| `boards/<zone>.layout.json` | The physical layout: the zone's `rect` (x, y, width, height in mm), each cell's `points` and `fill`, each node's place (`at`: `center`, `edge` or `vertex` with its `cell` and `index`, or `free` with its `pos`), and whether each channel is `shown`. |
+| `types/node/<name>.json`, `types/channel/<name>.json` | One type each. |
+| `boards/saved/<name>.json` | A saved layout: cells, nodes and channels with keys local to the layout, so it can be placed any number of times. |
+| `manifest.json` | Format version 2 adds the project's `unit` (`cm` or `in`) and snapping step `snap` (in mm). A version 1 project opens in centimetres with a 0.5 cm step and is written as version 2 when next saved. |
+
+Files are written the same way every time (fixed key order, short number lists on one line), and a file whose content did not change is not written, so git shows only real changes. A board file that cannot be read (broken JSON, a duplicate ID, a missing partner file) is listed in the tree under **Could not be read**, explained in the console, kept exactly as it is on every save, and its name stays taken. Channels whose ends are missing and unknown types are reported in the console when the project opens.
+
+**The library** (Caleb: both) is a folder of the app's own: `~/Library/Application Support/com.croswellindustries.boardgamedesignsandbox/library`, with `layouts/<name>.json` (a saved layout and the types it uses) and `channel_types/<name>.json` (path presets). **Copy to the library** asks before replacing an item with the same file name. **Copy into this project** brings a layout's types along, except a type whose ID the project already has, which the layout then uses; a layout or preset whose ID is taken gets a new one.
+
+### The editor
+
+| Item | Choice |
+| --- | --- |
+| Tools | A toolbar at the top left of the canvas: Select (V), Zone (Z), Cell (C), Node (N), Channel (L), Generate a grid (G), the snapping switch, Undo and Redo, and the types new nodes and channels get. A line under it says how the current tool works. |
+| Zone tool | Drag out a rectangle, then name it. The tool goes back to Select. |
+| Cell tool | Click the corners; finish by clicking the first corner, pressing Return or double-clicking. Backspace takes back the last corner, Escape drops the cell. Dragging draws a rectangle cell. |
+| Node tool | A click within 12 points of a cell's centre, edge middle or corner places a node there; anywhere else in a zone, a free node. A second node on the same spot is refused. |
+| Channel tool | Drag from a node, or a zone, to another. Over a cell with a centre node, the end is that node. A channel from a node to itself, or a second channel between the same two ends, is refused. |
+| Select tool | Click selects, Shift+click adds or removes, dragging on empty space selects what is wholly inside (a whole zone stands for what it holds). Dragging a selection moves it; a click on one of several selected things selects it alone. A selected zone has handles to resize it. Arrow keys nudge by the snapping step (Shift: ten steps); [ and ] turn by 15° (Shift: 5°); Cmd+D duplicates; Delete or Backspace deletes; Escape clears. |
+| Snapping | On at first, to the project's step (set in the project's properties). While drawing, a point snaps to a nearby corner first, then to an edge, then to the grid; the snap is marked on the canvas. Option held turns it off for a moment. When the unit is changed, a step that is still the old unit's default (0.5 cm or ⅛ in) becomes the new unit's; a step set by hand stays. |
+| The view | Two-finger scrolling pans; pinching or Cmd+scroll zooms (a mouse wheel's notch is capped at about 35%); Space+drag or the middle button pans. The zoom readout fits the whole table in view. Opening a project fits its board. Choosing a zone in the tree selects it and brings it into view when it is not. The dot grid's spacing reads well in the project's unit. |
+| Grid generator | From the toolbar, a zone's properties or G, for the selected zone. Hexes (flat or pointy top, size across the flats, a hexagon of rings or rows and columns) or squares and rectangles (width, height, gap, columns, rows). Nodes on centres, edges and corners, and channels between neighbours (orthogonal and diagonal on rectangles) and along edges, each with its own type. A live count and size, and a warning when the grid is bigger than the zone. The grid is placed in the middle of the zone, at most 2,500 cells at a time. |
+| Undo and redo | Every board edit undoes with Cmd+Z and redoes with Shift+Cmd+Z (or Cmd+Y), or from the toolbar, up to 200 steps, from floating panels too. In a text field the keys stay the field's own. The Edit menu's Undo and Redo stay the Mac's own, for text fields; for the board, use the keys or the toolbar. |
+| Saved layouts | Select cells, nodes or a zone and **Save as a layout**. **Place on the board** follows the pointer with an outline; [ and ] turn it; a click places it (Shift+click places another). |
+| Project tree | Zones (with counts of cells, nodes and channels), Saved layouts, Node types and Channel types (with how many use each, and a + to add one), Could not be read; then Templates, Rules, Data tables and Assets, Other files, and the Library (every project) with its saved layouts and path presets. |
+| Properties | Project: name, unit, snapping step. Zone: name, ID, size, position, what it holds, Generate, Duplicate, Connect touching cells, Save as a layout, Delete. Cell: ID, zone, shape, colour, the nodes on it, Add a centre node. Node: ID, name, type, place, cells, channels. Channel: ID, type, ends, shown to players, Reverse. Several things: their types and colours together. Types: name, ID, colour, and for channel types direction and angle, how many use it, Copy to the library. Saved layouts and library items: what they hold, Place, Copy, Delete. |
+| Drawing | Zones are cream sheets with a navy name tab; cells are filled with their colour; channels are lines in their type's colour, dashed when hidden from players, with an arrowhead when one way; nodes are circles (squares when free), with names when zoomed in. Red marks the selection. New types take colours in a fixed order, red last, and node and channel types do not share one. |
+
+### Builder's additions in Stage 2 (not named in the spec or by Caleb; easy to remove)
+
+- **Connect touching cells:** channels between the centre nodes of cells that share an edge (offered with the plan, and kept).
+- **Duplicate** (Cmd+D), **turning** ([ and ]) and **nudging** (arrow keys) of anything selected.
+- **Area selection** by dragging on empty space.
+- **Add a centre node** to cells that have none.
+- **Reverse** a channel's ends.
+- **A cell's own colour**, **node names**, and **type colours**.
+- **Snapping to corners and edges** as well as the grid.
+- The **Could not be read** group in the tree.
+
 ## Questions for Caleb
 
 - **Before Stage 5:** does "keep reference games out" cover short single-rule test scripts (like the Catan robber example already in `SPEC.md`), or only full recreations?
+- **Before Stage 4:** player areas repeated for each seat: is a player area drawn once and copied per player when a game starts, or drawn once per seat on the table?
 
 ## Testing (Stage 1)
 
 `npm run typecheck`, `npm run build` and `npm test` pass. The 33 Playwright tests check: IDs (shape, making them from names, refusals, renames through declared references only, lists of IDs, duplicates); the manifest (saved form, refusals, newer versions); packing (round trip, same bytes twice, hidden files, Finder-style zips, unsafe paths); projects on the in-memory folders (new project, refusing a used folder, saving only what changed and deleting what went, folders without a manifest, unpacking to "Name 2"); and the workspace in a browser (Home, a new project's tree, unsaved marker and Cmd+S, asking before closing, a folder that is not a project, pack and unpack, save before packing, dragging a panel out and docking it, letting go inside the dock, resizing a dock and remembering it, panning and zooming the canvas).
 
 The desktop-only parts cannot run in those tests. The builder checked them by building the Linux version of the desktop app (the same code; Linux's WebKit in place of the Mac's) and driving it through WebDriver (tauri-driver), all passing: New project suggests Documents; the project folder is written by the native side; the window title names the project and shows ● for unsaved changes; Ctrl+S writes the manifest to disk and clears the ●; floating the project tree opens a window of its own that gets the project from the main window; a click in that window reaches the main window's properties; the panel leaves its dock while it floats; Dock closes its window and puts it back. Not checked here: the Mac's own file pickers, the Mac menu bar, the first install and updates. `mac-build.yml` builds the Mac app on GitHub for every branch push; the first release is the first real test of installing, and the release after it the first test of updating.
+
+## Testing (Stage 2)
+
+`npm run typecheck`, `npm run build` and `npm test` pass: 57 Playwright tests. Besides Stage 1's (updated for the new tree and manifest), 14 check the board model on its own: typing and showing lengths; hex grids flat and pointy (cells, corners, edges and their channels); neighbours on hexagon and row-and-column hex grids; rectangle grids with orthogonal and diagonal neighbours, gaps and the size limit; a grid placed in the middle of its zone with numbered IDs; writing the files and reading them back, the same bytes each time; a broken file kept and its name kept taken; renames reaching every reference; deleting a cell handing on shared nodes; channels to zones; connecting touching cells; moving a cell into another zone; placing a saved layout turned, and the library's files; deleting a type. Eight work the editor in a browser as a person would: drawing a zone and typing its size; generating a hex grid, then undo and redo by keys and toolbar; Cmd+Z in a text field leaving the board alone; making node and channel types and giving them to a selection; drawing a cell corner by corner and channels node to node and node to zone, then reversing one; a project in inches and the snapping step following the unit; saving a layout, placing it turned, and taking it through the library into another project; a broken board file listed, reported and left untouched by saving.
+
+Not checked by the tests: the Mac's trackpad gestures, the library's real folder, and Undo from floating panel windows (they need the desktop app). The Mac build runs on GitHub for the branch.

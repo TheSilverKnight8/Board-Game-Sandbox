@@ -31,6 +31,8 @@ export interface Platform {
   pathInfo(path: string): Promise<PathInfo>;
   /** Where New project suggests putting a project. */
   defaultLocation(): Promise<string>;
+  /** The folder of the app's library (saved layouts and path presets for every project). */
+  libraryFolder(): Promise<string>;
 }
 
 export function joinPath(...parts: string[]): string {
