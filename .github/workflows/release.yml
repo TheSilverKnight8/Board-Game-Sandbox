@@ -1,0 +1,73 @@
+# Publishes a release when main gets a version that has none yet: the checks first, then
+# the Mac app (Apple Silicon) built and attached to a GitHub Release named after the
+# version, with the signed update and latest.json that installed copies look for
+# (src-tauri/tauri.conf.json, plugins.updater). A push to main that keeps the version
+# (a docs change, say) releases nothing. Raise the version in package.json and
+# src-tauri/Cargo.toml for each checkpoint.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  release:
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Is this version released yet?
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Version $version is already released. Raise the version in package.json to release again."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.skip == 'false'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.version.outputs.skip == 'false'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - if: steps.version.outputs.skip == 'false'
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - if: steps.version.outputs.skip == 'false'
+        run: npm ci
+      - if: steps.version.outputs.skip == 'false'
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Board Game Design Sandbox __VERSION__
+          releaseBody: |
+            For Apple Silicon Macs. First install: download the .dmg, open it and drag the app into Applications. macOS stops the first open of an app that is not from the App Store or an identified developer: open System Settings > Privacy & Security and choose Open Anyway. After that, the app updates itself.
+          releaseDraft: false
+          prerelease: false
+          args: --target aarch64-apple-darwin
+          uploadUpdaterJson: true

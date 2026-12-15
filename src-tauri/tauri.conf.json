@@ -1,0 +1,60 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Board Game Design Sandbox",
+  "version": "../package.json",
+  "identifier": "com.croswellindustries.boardgamedesignsandbox",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Board Game Design Sandbox",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 560,
+        "center": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#faeeda"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "createUpdaterArtifacts": true,
+    "category": "DeveloperTool",
+    "shortDescription": "Design, test and play strategy board games",
+    "copyright": "Croswell Industries",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "13.0"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFGMzUxQTIzRjQwNzczQUUKUldTdWN3ZjBJeG8xcnhBSE5WN1kxL3d5WG5Xc1cxbmpNeENVVEd3enNiVUF1Tkdjc3RBK2FSdmMK",
+      "endpoints": [
+        "https://github.com/TheSilverKnight8/Board-Game-Sandbox/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

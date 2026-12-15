@@ -1,0 +1,32 @@
+# Checks the app on every push to a branch other than main, and before every release
+# (release.yml calls it): the type check, the build, and the automated tests (tests/).
+# The tests run in WebKit, the engine closest to the one the Mac app uses.
+name: Check
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      # The browser the tests run in (the version that goes with the Playwright in package.json).
+      - run: npx playwright install --with-deps webkit
+      - run: npm test
+        env:
+          CI: true

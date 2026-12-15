@@ -1,0 +1,191 @@
+import { createElement } from 'react';
+import { choose, openDialog } from '../components/dialogs';
+import { NewProjectDialog } from '../components/NewProjectDialog';
+import { PACK_EXTENSION } from '../config';
+import { dockPanel } from './layout';
+import { joinPath, parentPath, platform } from './platform';
+import { createProject, isDirty, openProject, packProject, saveProject, unpackProject, type Project } from './project/project';
+import { app, errorText, log, renameProject, type PanelAction } from './store';
+
+/**
+ * What the menus, Home and the workspace's buttons do. Anything that would lose unsaved
+ * changes asks first.
+ */
+
+let lastLocation: string | null = null;
+
+async function withBusy<T>(label: string, work: () => Promise<T>): Promise<T> {
+  app.set({ busy: label });
+  try {
+    return await work();
+  } finally {
+    app.set({ busy: null });
+  }
+}
+
+function opened(project: Project, how: 'Created' | 'Opened' | 'Unpacked') {
+  lastLocation = parentPath(project.root);
+  app.set({ project, selection: { kind: 'project' }, homeError: null, console: [] });
+  log('ok', `${how} “${project.manifest.name}” ${how === 'Opened' ? 'from' : 'at'} ${project.root}`);
+}
+
+function failed(what: string, e: unknown) {
+  const message = `${what}: ${errorText(e)}`;
+  if (app.get().project) log('error', message);
+  else app.set({ homeError: message });
+}
+
+/**
+ * When there are unsaved changes, asks whether to save them. Resolves to true when it is
+ * fine to go on (saved, or the changes are to be dropped) and false to stay.
+ */
+export async function settleUnsaved(doing: string): Promise<boolean> {
+  const p = app.get().project;
+  if (!p || !isDirty(p)) return true;
+  const answer = await choose(
+    `Save changes to “${p.manifest.name}”?`,
+    `There are unsaved changes. ${doing} without saving drops them.`,
+    [
+      { label: 'Cancel', value: 'cancel' as const, variant: 'ghost' },
+      { label: "Don't save", value: 'drop' as const },
+      { label: 'Save', value: 'save' as const, variant: 'primary' },
+    ],
+    'cancel' as const,
+  );
+  if (answer === 'cancel') return false;
+  if (answer === 'drop') return true;
+  return save();
+}
+
+export async function newProject() {
+  if (!(await settleUnsaved('Starting a new project'))) return;
+  const location = lastLocation ?? (await platform.defaultLocation());
+  const answer = await openDialog<{ name: string; location: string }>((close) => createElement(NewProjectDialog, { location, close }));
+  if (!answer) return;
+  try {
+    const project = await withBusy('Creating the project', () => createProject(platform, answer.location, answer.name));
+    opened(project, 'Created');
+  } catch (e) {
+    failed('Could not create the project', e);
+  }
+}
+
+export async function openFolder() {
+  if (!(await settleUnsaved('Opening another project'))) return;
+  const root = await platform.pickFolder('Open a project folder', lastLocation ?? undefined);
+  if (!root) return;
+  await openAt(root);
+}
+
+export async function openAt(root: string) {
+  try {
+    const project = await withBusy('Opening the project', () => openProject(platform, root));
+    opened(project, 'Opened');
+  } catch (e) {
+    failed(`Could not open ${root}`, e);
+  }
+}
+
+export async function openPacked() {
+  if (!(await settleUnsaved('Opening another project'))) return;
+  const packed = await platform.pickFile('Open a packed project', PACK_EXTENSION);
+  if (!packed) return;
+  const parent = await platform.pickFolder('Choose where to unpack the project folder', parentPath(packed));
+  if (!parent) return;
+  try {
+    const root = await withBusy('Unpacking', () => unpackProject(platform, packed, parent));
+    const project = await openProject(platform, root);
+    opened(project, 'Unpacked');
+  } catch (e) {
+    failed(`Could not unpack ${packed}`, e);
+  }
+}
+
+let lastSave = 0;
+
+/** Cmd+S. Writes only what changed. Resolves to true when everything is saved. */
+export async function save(): Promise<boolean> {
+  const p = app.get().project;
+  if (!p) return true;
+  // The menu's shortcut and the page's own key handler can both fire for one press.
+  if (app.get().busy === 'Saving' || Date.now() - lastSave < 250) return !isDirty(p);
+  lastSave = Date.now();
+  if (!isDirty(p)) {
+    log('info', 'Nothing to save: no changes since the last save.');
+    return true;
+  }
+  try {
+    const result = await withBusy('Saving', () => saveProject(platform, p));
+    // Keep anything changed while the save ran.
+    const now = app.get().project;
+    app.set({ project: now && now !== p ? { ...now, saved: result.project.saved } : result.project });
+    const parts = [`${result.written} file${result.written === 1 ? '' : 's'} written`];
+    if (result.removed) parts.push(`${result.removed} deleted`);
+    log('ok', `Saved (${parts.join(', ')}).`);
+    return true;
+  } catch (e) {
+    log('error', `Could not save: ${errorText(e)}`);
+    return false;
+  }
+}
+
+export async function pack() {
+  const p = app.get().project;
+  if (!p) return;
+  if (isDirty(p)) {
+    const answer = await choose(
+      'Save before packing?',
+      'A packed project holds the project as saved. Save first to include the unsaved changes.',
+      [
+        { label: 'Cancel', value: 'cancel' as const, variant: 'ghost' },
+        { label: 'Pack as saved', value: 'as-saved' as const },
+        { label: 'Save and pack', value: 'save' as const, variant: 'primary' },
+      ],
+      'cancel' as const,
+    );
+    if (answer === 'cancel') return;
+    if (answer === 'save' && !(await save())) return;
+  }
+  const project = app.get().project!;
+  const dest = await platform.pickSaveFile('Pack the project into one file', joinPath(parentPath(project.root), `${project.manifest.name}.${PACK_EXTENSION}`), PACK_EXTENSION);
+  if (!dest) return;
+  try {
+    const size = await withBusy('Packing', () => packProject(platform, project, dest));
+    log('ok', `Packed into ${dest} (${formatBytes(size)}).`);
+  } catch (e) {
+    log('error', `Could not pack: ${errorText(e)}`);
+  }
+}
+
+export async function closeProject(): Promise<boolean> {
+  if (!app.get().project) return true;
+  if (!(await settleUnsaved('Closing'))) return false;
+  app.set({ project: null, selection: null, console: [] });
+  return true;
+}
+
+export function dispatchPanelAction(action: PanelAction) {
+  switch (action.type) {
+    case 'select':
+      app.set({ selection: action.selection });
+      break;
+    case 'rename-project':
+      renameProject(action.name);
+      break;
+    case 'clear-console':
+      app.set({ console: [] });
+      break;
+    case 'save':
+      void save();
+      break;
+    case 'dock':
+      dockPanel(action.panel);
+      break;
+  }
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} bytes`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
