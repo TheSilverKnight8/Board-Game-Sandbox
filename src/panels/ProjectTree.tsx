@@ -1,15 +1,22 @@
 import { useState, type ReactNode } from 'react';
-import { AlertTriangle, Box, ChevronRight, FileText, Folder, FolderOpen, Library, Plus, Spline, Square, LayoutTemplate } from 'lucide-react';
+import { AlertTriangle, Box, ChevronRight, FileText, Folder, FolderOpen, Image as ImageIcon, Library, Music, Plus, Spline, Square, LayoutTemplate, Type, Users } from 'lucide-react';
 import type { Selection } from '../lib/store';
+import { dropThing, editor, useEditor } from '../lib/editorState';
+import type { Component, Template } from '../lib/things/model';
 import { cx } from '../components/ui';
+import { kindIcon, RESOURCE_ICON } from '../components/thingIcons';
 import { usePanel } from './context';
+
+/** Folders the tree shows as templates, tables and assets instead of as files. */
+const THINGS_FOLDERS = new Set(['templates', 'tables', 'assets']);
 
 function same(a: Selection, b: Selection) {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'folder' && b.kind === 'folder') return a.key === b.key;
   if (a.kind === 'file' && b.kind === 'file') return a.path === b.path;
   if (a.kind === 'board' && b.kind === 'board') return a.ids.length === 1 && b.ids.length === 1 && a.ids[0] === b.ids[0];
-  if ((a.kind === 'type' && b.kind === 'type') || (a.kind === 'layout' && b.kind === 'layout')) return a.id === b.id;
+  if ((a.kind === 'type' && b.kind === 'type') || (a.kind === 'layout' && b.kind === 'layout') || (a.kind === 'thing' && b.kind === 'thing')) return a.id === b.id;
+  if (a.kind === 'players') return true;
   if (a.kind === 'library' && b.kind === 'library') return a.file === b.file;
   return a.kind === 'project';
 }
@@ -18,7 +25,23 @@ function inBoardSelection(sel: Selection, id: string) {
   return sel?.kind === 'board' && sel.ids.includes(id);
 }
 
-function Row({ depth, selected, onClick, children, testId, title }: { depth: number; selected: boolean; onClick: () => void; children: ReactNode; testId?: string; title?: string }) {
+function Row({
+  depth,
+  selected,
+  onClick,
+  children,
+  testId,
+  title,
+  onPointerDown,
+}: {
+  depth: number;
+  selected: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  testId?: string;
+  title?: string;
+  onPointerDown?: (e: React.PointerEvent) => void;
+}) {
   return (
     <button
       type="button"
@@ -26,6 +49,7 @@ function Row({ depth, selected, onClick, children, testId, title }: { depth: num
       aria-selected={selected}
       title={title}
       onClick={onClick}
+      onPointerDown={onPointerDown}
       className={cx(
         'relative flex h-7 w-full min-w-0 items-center gap-1.5 pr-2 text-left text-[0.875rem] transition',
         selected ? 'bg-accent/12 text-ink before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-accent' : 'hover:bg-raised',
@@ -85,7 +109,8 @@ export function ProjectTree() {
     });
   const open = (key: string) => !closed.has(key);
   const b = view.board;
-  const laterFolders = view.folders.filter((f) => f.key !== 'boards' && f.key !== 'types');
+  const laterFolders = view.folders.filter((f) => f.key !== 'boards' && f.key !== 'types' && !THINGS_FOLDERS.has(f.key));
+  const things = view.things;
 
   return (
     <div className="chrome h-full overflow-y-auto py-1 scrollbar-thin" role="tree" aria-label="Project">
@@ -156,6 +181,8 @@ export function ProjectTree() {
               </Row>
             ))}
           </Group>
+
+          {things && <ThingGroups open={open} toggle={toggle} />}
 
           {b.broken.length > 0 && (
             <Group label="Could not be read" count={b.broken.length} open={open('broken')} onToggle={() => toggle('broken')} testId="tree-group-broken">
@@ -239,5 +266,193 @@ export function ProjectTree() {
         </>
       )}
     </div>
+  );
+}
+
+const DRAG_START = 5;
+
+/**
+ * Templates with their components, kinds, resources, assets and players. A component can
+ * be dragged from here onto a node on the board, to start the game there.
+ */
+function ThingGroups({ open, toggle }: { open: (key: string) => boolean; toggle: (key: string) => void }) {
+  const { view, dispatch, main } = usePanel();
+  const things = view.things!;
+  const sel = view.selection;
+  const select = (selection: Selection) => dispatch({ type: 'select', selection });
+  const [choosingKind, setChoosingKind] = useState(false);
+  const drag = useEditor((e) => e.thingDrag);
+
+  const startDrag = (c: Component) => (e: React.PointerEvent) => {
+    if (!main || e.button !== 0) return;
+    const row = e.currentTarget as HTMLElement;
+    const start = { x: e.clientX, y: e.clientY };
+    let dragging = false;
+    const move = (ev: PointerEvent) => {
+      if (!dragging && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_START) return;
+      if (!dragging) row.setPointerCapture(ev.pointerId);
+      dragging = true;
+      editor.set({ thingDrag: { component: c.id, label: c.name || c.id, x: ev.clientX, y: ev.clientY } });
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      editor.set({ thingDrag: null });
+      if (!dragging || ev.type === 'pointercancel') return;
+      // The click that ends a drag does not select the row.
+      row.addEventListener('click', (ce) => ce.stopPropagation(), { capture: true, once: true });
+      dropThing(c.id, ev.clientX, ev.clientY);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  const templateRow = (t: Template) => {
+    const Icon = kindIcon(t.kind);
+    const key = `template-${t.id}`;
+    // A template's components start hidden (a deck can have many): toggling its key shows them.
+    const isOpen = !open(key);
+    return (
+      <div key={t.id}>
+        <Row
+          depth={2}
+          selected={same(sel, { kind: 'thing', id: t.id })}
+          onClick={() => {
+            select({ kind: 'thing', id: t.id });
+            dispatch({ type: 'designer', template: t.id });
+          }}
+          testId={`tree-template-${t.id}`}
+          title={t.id}
+        >
+          <span
+            aria-hidden
+            title={isOpen ? 'Hide its components' : 'Show its components'}
+            className="-ml-4 flex size-4 shrink-0 items-center justify-center rounded text-muted hover:text-ink"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggle(key);
+            }}
+          >
+            <ChevronRight className={cx('size-3 transition', isOpen && t.components.length > 0 && 'rotate-90', t.components.length === 0 && 'opacity-30')} />
+          </span>
+          <Icon className="size-3.5 shrink-0 text-muted" />
+          <span className="truncate">{t.name}</span>
+          <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums" title={`${t.components.length} components`}>
+            {t.components.length}
+          </span>
+        </Row>
+        {isOpen &&
+          t.components.map((c) => (
+            <Row
+              key={c.id}
+              depth={3}
+              selected={same(sel, { kind: 'thing', id: c.id })}
+              onClick={() => select({ kind: 'thing', id: c.id })}
+              onPointerDown={startDrag(c)}
+              testId={`tree-component-${c.id}`}
+              title={main ? `${c.id}: drag onto a node to start the game there` : c.id}
+            >
+              <span className="truncate">{c.name || c.id}</span>
+              <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums" title={`${c.copies} in the game, ${things.placed[c.id]?.copies ?? 0} placed at the start`}>
+                ×{c.copies}
+              </span>
+            </Row>
+          ))}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <Group
+        label="Templates"
+        count={things.templates.length}
+        open={open('templates')}
+        onToggle={() => toggle('templates')}
+        testId="tree-group-templates"
+        action={<AddButton label="Add a template" onClick={() => setChoosingKind((v) => !v)} />}
+      >
+        {choosingKind && (
+          <div className="mx-2 my-1 rounded-lg border border-line bg-surface py-1 shadow-card" role="menu" aria-label="Kind of the new template">
+            {things.kinds.map((k) => {
+              const Icon = kindIcon(k.id);
+              return (
+                <button
+                  key={k.id}
+                  type="button"
+                  role="menuitem"
+                  className="flex h-7 w-full items-center gap-1.5 px-2.5 text-left text-[0.8125rem] hover:bg-raised"
+                  onClick={() => {
+                    setChoosingKind(false);
+                    dispatch({ type: 'edit', op: { op: 'add-template', kind: k.id } });
+                  }}
+                >
+                  <Icon className="size-3.5 text-muted" /> {k.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {things.templates.length === 0 && !choosingKind && <p className="py-1 text-[0.75rem] text-muted" style={{ paddingLeft: 8 + 28 }}>Cards, pieces, tokens, dice and tiles start as a template. Add one with +.</p>}
+        {things.templates.map(templateRow)}
+      </Group>
+
+      <Group label="Kinds" count={things.kinds.length} open={open('kinds')} onToggle={() => toggle('kinds')} testId="tree-group-kinds" action={<AddButton label="Add a kind of your own" onClick={() => dispatch({ type: 'add-kind' })} />}>
+        {things.kinds.map((k) => {
+          const Icon = kindIcon(k.id);
+          return (
+            <Row key={k.id} depth={2} selected={same(sel, { kind: 'thing', id: k.id })} onClick={() => select({ kind: 'thing', id: k.id })} testId={`tree-kind-${k.id}`} title={k.builtin ? `${k.id} (built in)` : k.id}>
+              <Icon className="size-3.5 shrink-0 text-muted" />
+              <span className="truncate">{k.name}</span>
+              <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums">{k.templates}</span>
+            </Row>
+          );
+        })}
+      </Group>
+
+      <Group label="Resources" count={things.resources.length} open={open('resources')} onToggle={() => toggle('resources')} testId="tree-group-resources" action={<AddButton label="Add a resource" onClick={() => dispatch({ type: 'edit', op: { op: 'add-resource' } })} />}>
+        {things.resources.length === 0 && <p className="py-1 text-[0.75rem] text-muted" style={{ paddingLeft: 8 + 28 }}>Counted things, like money or points. Nodes can start with some.</p>}
+        {things.resources.map((r) => {
+          const Icon = r.icon ? RESOURCE_ICON[r.icon] : undefined;
+          return (
+            <Row key={r.id} depth={2} selected={same(sel, { kind: 'thing', id: r.id })} onClick={() => select({ kind: 'thing', id: r.id })} testId={`tree-resource-${r.id}`} title={r.id}>
+              {Icon ? <Icon className="size-3.5 shrink-0" style={{ color: r.color }} /> : <Swatch color={r.color} />}
+              <span className="truncate">{r.name}</span>
+              <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums">{r.uses}</span>
+            </Row>
+          );
+        })}
+      </Group>
+
+      <Group label="Assets" count={things.assets.length} open={open('assets')} onToggle={() => toggle('assets')} testId="tree-group-assets" action={<AddButton label="Import assets" onClick={() => dispatch({ type: 'import-assets' })} />}>
+        {things.assets.length === 0 && <p className="py-1 text-[0.75rem] text-muted" style={{ paddingLeft: 8 + 28 }}>Images, fonts and sounds. Import them with +.</p>}
+        {things.assets.map((a) => {
+          const Icon = a.type === 'image' ? ImageIcon : a.type === 'font' ? Type : Music;
+          return (
+            <Row key={a.id} depth={2} selected={same(sel, { kind: 'thing', id: a.id })} onClick={() => select({ kind: 'thing', id: a.id })} testId={`tree-asset-${a.id}`} title={a.id}>
+              <Icon className="size-3.5 shrink-0 text-muted" />
+              <span className="truncate">{a.file.replace(/^assets\//, '')}</span>
+              <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums">{a.uses}</span>
+            </Row>
+          );
+        })}
+      </Group>
+
+      <Row depth={1} selected={same(sel, { kind: 'players' })} onClick={() => select({ kind: 'players' })} testId="tree-players">
+        <Users className="size-4 shrink-0 text-muted" />
+        <span className="truncate font-medium">Players</span>
+        <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums">
+          {things.players.min === things.players.max ? things.players.min : `${things.players.min}–${things.players.max}`}
+        </span>
+      </Row>
+
+      {drag && (
+        <div className="pointer-events-none fixed z-50 flex items-center gap-1.5 rounded-lg border border-accent bg-surface px-2 py-1 text-[0.8125rem] shadow-pop" style={{ left: drag.x + 12, top: drag.y + 10 }}>
+          {drag.label}
+        </div>
+      )}
+    </>
   );
 }

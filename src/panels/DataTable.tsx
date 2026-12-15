@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Copy, FileUp, Plus, Trash2 } from 'lucide-react';
 import { VISIBILITIES, type Component, type Field, type Template, type Visibility } from '../lib/things/model';
-import { useAssetVersion } from '../lib/things/assetCache';
-import { drawFace } from '../lib/things/render';
 import type { ThingOp } from '../lib/things/ops';
 import { cx, Select } from '../components/ui';
 import { usePanel } from './context';
+import { FaceCanvas } from './FaceCanvas';
 
 export const VISIBILITY_LABEL: Record<Visibility, string> = { everyone: 'Everyone', owner: 'Owner only', no_one: 'No one' };
 
@@ -97,7 +96,7 @@ function TableFor({ template, dispatchTemplate }: { template: Template; dispatch
                     <Thumb template={template} component={c} />
                   </button>
                 </td>
-                <Td>
+                <Td className="min-w-52">
                   <Cell label="ID" value={c.id} mono onCommit={(v) => v.trim() !== c.id && dispatch({ type: 'edit', op: { op: 'rename', from: c.id, to: v.trim() } })} onFocus={() => dispatch({ type: 'select', selection: { kind: 'thing', id: c.id } })} />
                 </Td>
                 <Td>
@@ -117,14 +116,14 @@ function TableFor({ template, dispatchTemplate }: { template: Template; dispatch
                 <Td>
                   <Cell label="Tags" value={c.tags.join(' ')} mono onCommit={(v) => op({ op: 'set-component', id: c.id, tags: v })} onFocus={() => dispatch({ type: 'select', selection: { kind: 'thing', id: c.id } })} />
                 </Td>
-                <Td>
+                <Td className="min-w-36">
                   <select
                     aria-label="Visibility"
                     value={c.visibility ?? ''}
                     onChange={(e) => op({ op: 'set-component', id: c.id, visibility: (e.target.value || null) as Visibility | null })}
                     className="h-7 w-full rounded-md bg-transparent px-1.5 outline-none hover:bg-raised focus:bg-surface focus:ring-2 focus:ring-navy/20"
                   >
-                    <option value="">Template’s ({VISIBILITY_LABEL[template.visibility].toLowerCase()})</option>
+                    <option value="">{VISIBILITY_LABEL[template.visibility]} (template)</option>
                     {VISIBILITIES.map((v) => (
                       <option key={v} value={v}>
                         {VISIBILITY_LABEL[v]}
@@ -184,8 +183,8 @@ function Th({ children, className }: { children?: React.ReactNode; className?: s
   return <th className={cx('whitespace-nowrap border-b border-line px-2 py-1.5 text-left text-[0.75rem] font-semibold text-muted', className)}>{children}</th>;
 }
 
-function Td({ children }: { children?: React.ReactNode }) {
-  return <td className="min-w-28 border-b border-line px-0.5 py-0.5 align-middle">{children}</td>;
+function Td({ children, className }: { children?: React.ReactNode; className?: string }) {
+  return <td className={cx('min-w-28 border-b border-line px-0.5 py-0.5 align-middle', className)}>{children}</td>;
 }
 
 function FieldHeader({ field, first, last, onMove }: { field: Field; first: boolean; last: boolean; onMove: (by: number) => void }) {
@@ -273,23 +272,5 @@ function Cell({ value, onCommit, label, mono, narrow, check, onFocus }: { value:
 
 /** A small picture of a component's first face. */
 function Thumb({ template, component }: { template: Template; component: Component }) {
-  const { view } = usePanel();
-  const ref = useRef<HTMLCanvasElement>(null);
-  const version = useAssetVersion();
-  const assets = useMemo(() => new Map((view.things?.assets ?? []).map((a) => [a.id, { hash: a.hash }])), [view.things?.assets]);
-  const H = 28;
-  const scale = Math.min(H / template.size.h, 40 / template.size.w);
-  const w = Math.max(4, Math.round(template.size.w * scale));
-  const h = Math.max(4, Math.round(template.size.h * scale));
-  useEffect(() => {
-    const c = ref.current!;
-    const dpr = window.devicePixelRatio || 1;
-    c.width = Math.round(w * dpr);
-    c.height = Math.round(h * dpr);
-    const ctx = c.getContext('2d')!;
-    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-    ctx.clearRect(0, 0, template.size.w, template.size.h);
-    drawFace(ctx, { template, face: template.faces[0], component, seatColor: view.things?.players.seats[0]?.color ?? null, assets });
-  }, [template, component, assets, version, w, h, scale, view.things?.players]);
-  return <canvas ref={ref} style={{ width: w, height: h }} className="mx-auto block" />;
+  return <FaceCanvas template={template} component={component} maxW={40} maxH={28} className="mx-auto block" />;
 }

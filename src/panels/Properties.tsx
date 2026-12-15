@@ -3,77 +3,12 @@ import { ArrowLeftRight, Copy, Grid3x3, LayoutTemplate, Library, Link2, Plus, Tr
 import { formatBytes } from '../lib/actions';
 import { formatLength, UNIT_LABEL, type Unit } from '../lib/board/units';
 import type { BoardOp } from '../lib/board/ops';
-import { idKind, isValidId } from '../lib/project/ids';
 import type { PanelView } from '../lib/store';
 import { Check, ColorField, Field, IdField, LengthField, TextField } from '../components/fields';
-import { Button, Segmented, Select } from '../components/ui';
+import { Segmented } from '../components/ui';
 import { usePanel } from './context';
-
-function Path({ children }: { children: string }) {
-  return <span className="select-text break-all font-mono text-[0.75rem] text-ink">{children}</span>;
-}
-
-function Mono({ children }: { children: ReactNode }) {
-  return <span className="select-text break-all font-mono text-[0.8125rem]">{children}</span>;
-}
-
-function Actions({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap gap-1.5 pt-1">{children}</div>;
-}
-
-function Act({ onClick, children, danger, title }: { onClick: () => void; children: ReactNode; danger?: boolean; title?: string }) {
-  return (
-    <Button size="xs" variant={danger ? 'ghost' : 'secondary'} onClick={onClick} title={title} className={danger ? 'text-accent' : undefined}>
-      {children}
-    </Button>
-  );
-}
-
-/** A link to another board thing: selects it and brings it into view. */
-function Ref({ id, label }: { id: string; label?: string }) {
-  const { dispatch } = usePanel();
-  return (
-    <button
-      type="button"
-      className="font-mono text-[0.8125rem] text-navy underline decoration-line underline-offset-2 hover:decoration-accent"
-      onClick={() => {
-        dispatch({ type: 'select', selection: { kind: 'board', ids: [id] } });
-        dispatch({ type: 'show', ids: [id] });
-      }}
-    >
-      {label ?? id}
-    </button>
-  );
-}
-
-function idProblemLocal(from: string, to: string): string | null {
-  if (!isValidId(to)) return 'An ID is a kind and a name joined by a dot, in lowercase letters, digits and underscores.';
-  if (idKind(to) !== idKind(from)) return `This ID must start with "${idKind(from)}.".`;
-  return null;
-}
-
-function TypeSelect({ value, types, onChange, label, mixed }: { value: string | null; types: { id: string; name: string }[]; onChange: (v: string | null) => void; label: string; mixed?: boolean }) {
-  return (
-    <Select aria-label={label} value={mixed ? '__mixed' : value ?? ''} onChange={(e) => e.target.value !== '__mixed' && onChange(e.target.value || null)} className="h-9 rounded-lg py-0 text-[0.875rem]">
-      {mixed && <option value="__mixed">Mixed types</option>}
-      <option value="">No type</option>
-      {types.map((t) => (
-        <option key={t.id} value={t.id}>
-          {t.name}
-        </option>
-      ))}
-    </Select>
-  );
-}
-
-function XY({ x, y, unit, onCommit, labels }: { x: number; y: number; unit: Unit; onCommit: (x: number, y: number) => void; labels: [string, string] }) {
-  return (
-    <div className="grid grid-cols-2 gap-2">
-      <LengthField label={labels[0]} mm={x} unit={unit} min={-1e7} onCommit={(v) => onCommit(v, y)} />
-      <LengthField label={labels[1]} mm={y} unit={unit} min={-1e7} onCommit={(v) => onCommit(x, v)} />
-    </div>
-  );
-}
+import { Act, Actions, idProblemLocal, Mono, Path, Ref, TypeSelect, XY } from './parts';
+import { AllowBlock, ElementsDetail, HoldsField, NodeStart, PerSeatField, PlayersDetail, SeatCopyDetail, ThingDetail, ZoneArtField } from './ThingProperties';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -106,6 +41,12 @@ function BoardDetail({ view }: { view: PanelView }) {
           <Field label="Holds">
             {plural(d.cells, 'cell')}, {plural(d.nodes, 'node')}, {plural(d.channels, 'channel')} starting here
           </Field>
+          {view.things && (
+            <>
+              <PerSeatField value={d.perSeat} seats={view.things.players.max} onChange={(perSeat) => op({ op: 'set-zone', id: d.id, perSeat })} />
+              <ZoneArtField value={d.art} onChange={(art) => op({ op: 'set-zone', id: d.id, art })} />
+            </>
+          )}
           <Actions>
             <Act onClick={() => dispatch({ type: 'generate', zone: d.id })}>
               <Grid3x3 className="size-3.5" /> Generate a grid…
@@ -219,6 +160,7 @@ function BoardDetail({ view }: { view: PanelView }) {
               </ul>
             )}
           </Field>
+          {view.things && <NodeStart node={d.id} holds={d.holds} perSeat={d.perSeat} things={d.things} resources={d.resources} limits={d.limits} />}
           <Actions>
             <Act danger onClick={() => op({ op: 'delete', ids: [d.id] })}>
               <Trash2 className="size-3.5" /> Delete
@@ -226,6 +168,9 @@ function BoardDetail({ view }: { view: PanelView }) {
           </Actions>
         </>
       );
+
+    case 'seat-copy':
+      return <SeatCopyDetail view={view} />;
 
     case 'channel':
       return (
@@ -324,9 +269,8 @@ function BoardDetail({ view }: { view: PanelView }) {
             <ColorField value={d.color} onChange={(color) => color && op({ op: 'set-type', id: d.id, color })} />
           </Field>
           <Field label="Used by">{plural(d.uses, 'node')}</Field>
-          <Field label="Allows and blocks">
-            <span className="text-muted">Which pieces and actions it allows or blocks comes with things (Stage 3) and actions (Stage 4).</span>
-          </Field>
+          <HoldsField value={d.holds} onChange={(holds) => op({ op: 'set-type', id: d.id, holds })} />
+          {view.things && <AllowBlock allow={d.allow} block={d.block} onChange={(p) => op({ op: 'set-type', id: d.id, ...p })} />}
           <Actions>
             <Act danger onClick={() => dispatch({ type: 'delete-type', id: d.id })}>
               <Trash2 className="size-3.5" /> Delete
@@ -372,9 +316,7 @@ function BoardDetail({ view }: { view: PanelView }) {
             />
           </Field>
           <Field label="Used by">{plural(d.uses, 'channel')}</Field>
-          <Field label="Allows and blocks">
-            <span className="text-muted">Which pieces and actions it allows or blocks comes with things (Stage 3) and actions (Stage 4).</span>
-          </Field>
+          {view.things && <AllowBlock allow={d.allow} block={d.block} onChange={(p) => op({ op: 'set-type', id: d.id, ...p })} />}
           <Actions>
             <Act onClick={() => dispatch({ type: 'library-add', id: d.id })} title="Saves it as a path preset that every project can take in">
               <Library className="size-3.5" /> Copy to the library
@@ -482,6 +424,9 @@ export function Properties() {
 
   if (!sel) body = <p className="text-sm text-muted">Select something on the board or in the project tree to see its properties here.</p>;
   else if (view.detail) body = <BoardDetail view={view} />;
+  else if (sel.kind === 'thing' && view.things) body = <ThingDetail id={sel.id} />;
+  else if (sel.kind === 'elements' && view.things) body = <ElementsDetail template={sel.template} face={sel.face} ids={sel.ids} />;
+  else if (sel.kind === 'players' && view.things) body = <PlayersDetail />;
   else if (sel.kind === 'project')
     body = (
       <>
@@ -536,5 +481,21 @@ export function Properties() {
     );
   } else body = <p className="text-sm text-muted">That is no longer in the project.</p>;
 
-  return <div className="h-full space-y-4 overflow-y-auto p-3 scrollbar-thin">{body}</div>;
+  // A new selection starts at the top of the panel.
+  return (
+    <div key={selectionKey(sel)} className="h-full space-y-4 overflow-y-auto p-3 scrollbar-thin">
+      {body}
+    </div>
+  );
+}
+
+function selectionKey(sel: PanelView['selection']): string {
+  if (!sel) return '';
+  if (sel.kind === 'board') return `board:${sel.ids.join()}`;
+  if (sel.kind === 'elements') return `elements:${sel.template}:${sel.face}`;
+  if (sel.kind === 'folder') return `folder:${sel.key}`;
+  if (sel.kind === 'file') return `file:${sel.path}`;
+  if (sel.kind === 'library') return `library:${sel.file}`;
+  if ('id' in sel) return `${sel.kind}:${sel.id}`;
+  return sel.kind;
 }

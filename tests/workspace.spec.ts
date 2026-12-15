@@ -12,12 +12,32 @@ test('a new project opens in the workspace with its folders in the tree', async 
   await start(page);
   await newProject(page);
   for (const [key, label] of [['zones', 'Zones'], ['layouts', 'Saved layouts'], ['node-types', 'Node types'], ['channel-types', 'Channel types']]) await expect(page.getByTestId(`tree-group-${key}`)).toContainText(label);
-  for (const [key, label] of [['templates', 'Templates'], ['rules', 'Rules'], ['tables', 'Data tables'], ['assets', 'Assets']]) await expect(page.getByTestId(`tree-folder-${key}`)).toContainText(label);
+  for (const [key, label] of [['templates', 'Templates'], ['kinds', 'Kinds'], ['resources', 'Resources'], ['assets', 'Assets']]) await expect(page.getByTestId(`tree-group-${key}`)).toContainText(label);
+  await expect(page.getByTestId('tree-players')).toContainText('2–4');
+  // Templates, tables and assets show as things, not as folders; rules wait for Stage 5.
+  await expect(page.getByTestId('tree-folder-rules')).toContainText('Rules');
+  await expect(page.getByTestId('tree-folder-templates')).toHaveCount(0);
   await expect(page.getByTestId('console')).toContainText('Created “Island Test” at /Projects/Island Test');
   await expect(page.getByTestId('board-canvas')).toBeVisible();
   // The C mark, not the full logo, away from Home.
   await expect(page.getByRole('img', { name: 'Croswell Industries', exact: true })).toBeVisible();
-  expect(JSON.parse((await readFile(page, '/Projects/Island Test/manifest.json'))!)).toEqual({ format: 'board-game-design-sandbox', version: 2, name: 'Island Test', unit: 'cm', snap: 5 });
+  expect(JSON.parse((await readFile(page, '/Projects/Island Test/manifest.json'))!)).toEqual({
+    format: 'board-game-design-sandbox',
+    version: 3,
+    name: 'Island Test',
+    unit: 'cm',
+    snap: 5,
+    players: {
+      min: 2,
+      max: 4,
+      seats: [
+        { name: 'Player 1', color: '#fc3f3f' },
+        { name: 'Player 2', color: '#3d6fb6' },
+        { name: 'Player 3', color: '#d9a441' },
+        { name: 'Player 4', color: '#4f8a3c' },
+      ],
+    },
+  });
 });
 
 test('a change shows as unsaved until Cmd+S saves it', async ({ page }) => {

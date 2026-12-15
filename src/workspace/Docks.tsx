@@ -36,8 +36,12 @@ const dockIcon: Record<DockSide, ReactNode> = {
   bottom: <PanelBottom className="size-3.5" />,
 };
 
-/** A docked panel: a header to drag it out by, and the panel itself. */
-export function DockedPanel({ id, container }: { id: PanelId; container: React.RefObject<HTMLElement | null> }) {
+/**
+ * A docked panel: a header to drag it out by, and the panel itself. A dock that holds
+ * several panels (the bottom one) shows them as tabs; dragging the header floats the one
+ * showing.
+ */
+export function DockedPanel({ id, container, tabs }: { id: PanelId; container: React.RefObject<HTMLElement | null>; tabs?: PanelId[] }) {
   const frame = useRef<HTMLElement>(null);
   const [ghost, setGhost] = useState<Rect | null>(null);
   const Panel = PANEL_COMPONENTS[id];
@@ -82,7 +86,24 @@ export function DockedPanel({ id, container }: { id: PanelId; container: React.R
   return (
     <section ref={frame} className="flex h-full min-h-0 flex-col bg-bg" aria-label={PANELS[id].title} data-testid={`panel-${id}`}>
       <header onPointerDown={onPointerDown} className="chrome flex h-8 shrink-0 cursor-grab items-center gap-2 border-b border-line bg-raised/60 pl-3 pr-1 active:cursor-grabbing" title="Drag out to float">
-        <span className="label-caps truncate text-[0.75rem]">{PANELS[id].title}</span>
+        {tabs && tabs.length > 1 ? (
+          <div role="tablist" aria-label="Panels" className="-ml-1.5 flex min-w-0 items-center gap-0.5">
+            {tabs.map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={t === id}
+                onClick={() => layout.set({ bottomTab: t })}
+                className={cx('label-caps h-6 truncate rounded-md px-1.5 text-[0.75rem]', t === id ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}
+              >
+                {PANELS[t].title}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="label-caps truncate text-[0.75rem]">{PANELS[id].title}</span>
+        )}
         <div className="flex-1" />
         <IconButton label={isDesktop ? 'Float in its own window' : 'Float'} onClick={floatButton} className="size-6">
           <ExternalLink className="size-3.5" />

@@ -2,6 +2,8 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { ASKS_IN_MAIN_WINDOW, dispatchPanelAction } from '../actions';
+import { base64ToBytes, bytesToBase64 } from '../platform/bytes';
+import { setAssetSource } from '../things/assetCache';
 import { PANELS, PANEL_IDS, dockPanel, layout, setFloatingRect, type Rect } from '../layout';
 import { app, log, panelView, type PanelAction, type PanelId, type PanelView } from '../store';
 
@@ -87,6 +89,12 @@ export function startPanelHost() {
   });
   void listen('panel-ready', () => void emit('panel-view', panelView()));
   void listen<{ id: PanelId; rect: Rect }>('panel-rect', (e) => setFloatingRect(e.payload.id, e.payload.rect));
+  // A panel window drawing a face asks for an asset's bytes; the view carries only its ID and hash.
+  void listen<AssetRequest>('asset-request', (e) => {
+    const a = app.get().board?.assets.find((x) => x.id === e.payload.id);
+    const reply: AssetReply = { ...e.payload, file: a?.file ?? null, base64: a ? bytesToBase64(a.data) : null };
+    void emit('asset-data', reply);
+  });
 
   let wasOpen = !!app.get().project;
   app.subscribe(() => {
@@ -117,7 +125,44 @@ export async function pageToScreen(x: number, y: number): Promise<{ x: number; y
 // ---------------------------------------------------------------------------------
 // Inside a panel's own window.
 
+interface AssetRequest {
+  id: string;
+  hash: string;
+}
+interface AssetReply extends AssetRequest {
+  file: string | null;
+  base64: string | null;
+}
+
+/** How long a panel window waits for an asset's bytes before drawing it as missing. */
+const ASSET_WAIT_MS = 15000;
+
+function askForAssets() {
+  const waiting = new Map<string, ((r: AssetReply) => void)[]>();
+  void listen<AssetReply>('asset-data', (e) => {
+    const key = `${e.payload.id}#${e.payload.hash}`;
+    const ws = waiting.get(key);
+    waiting.delete(key);
+    for (const w of ws ?? []) w(e.payload);
+  });
+  setAssetSource(
+    (id, hash) =>
+      new Promise((resolve) => {
+        const key = `${id}#${hash}`;
+        const timer = setTimeout(() => resolve(null), ASSET_WAIT_MS);
+        const ws = waiting.get(key) ?? [];
+        ws.push((r) => {
+          clearTimeout(timer);
+          resolve(r.base64 !== null && r.file !== null ? { data: base64ToBytes(r.base64), file: r.file } : null);
+        });
+        waiting.set(key, ws);
+        void emit('asset-request', { id, hash } satisfies AssetRequest);
+      }),
+  );
+}
+
 export function startPanelClient(id: PanelId, onView: (view: PanelView) => void) {
+  askForAssets();
   void listen<PanelView>('panel-view', (e) => onView(e.payload)).then(() => emit('panel-ready'));
   const win = getCurrentWindow();
   let timer: ReturnType<typeof setTimeout> | undefined;

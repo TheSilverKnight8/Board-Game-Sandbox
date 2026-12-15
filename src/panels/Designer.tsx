@@ -320,13 +320,13 @@ function DesignerFor({ template }: { template: Template }) {
           ))}
         </Select>
         <div className="mx-1 h-5 w-px bg-line" />
-        <button type="button" onClick={() => add('text')} className="flex h-7 items-center gap-1 rounded-md px-2 text-[0.8125rem] hover:bg-raised" title="Add text">
+        <button type="button" onClick={() => add('text')} className="flex h-7 items-center gap-1 rounded-md px-2 text-[0.8125rem] hover:bg-raised" title="Add text" aria-label="Add text">
           <Type className="size-3.5" /> Text
         </button>
-        <button type="button" onClick={() => add('image')} className="flex h-7 items-center gap-1 rounded-md px-2 text-[0.8125rem] hover:bg-raised" title="Add an image">
+        <button type="button" onClick={() => add('image')} className="flex h-7 items-center gap-1 rounded-md px-2 text-[0.8125rem] hover:bg-raised" title="Add an image" aria-label="Add an image">
           <ImageIcon className="size-3.5" /> Image
         </button>
-        <button type="button" onClick={() => add('shape')} className="flex h-7 items-center gap-1 rounded-md px-2 text-[0.8125rem] hover:bg-raised" title="Add a shape">
+        <button type="button" onClick={() => add('shape')} className="flex h-7 items-center gap-1 rounded-md px-2 text-[0.8125rem] hover:bg-raised" title="Add a shape" aria-label="Add a shape">
           <Shapes className="size-3.5" /> Shape
         </button>
         <div className="flex-1" />

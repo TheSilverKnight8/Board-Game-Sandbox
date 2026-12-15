@@ -16,9 +16,24 @@ export interface EditorState {
   /** The type new nodes and new channels get (the toolbar's pickers). */
   nodeType: string | null;
   channelType: string | null;
+  /** A component being dragged from the project tree to a node, and where the pointer is (page points). */
+  thingDrag: { component: string; label: string; x: number; y: number } | null;
 }
 
-export const editor = createStore<EditorState>({ tool: 'select', snap: true, placing: null, fitRequest: 0, showRequest: null, nodeType: null, channelType: null });
+export const editor = createStore<EditorState>({ tool: 'select', snap: true, placing: null, fitRequest: 0, showRequest: null, nodeType: null, channelType: null, thingDrag: null });
+
+/**
+ * Where a component dragged from the project tree lands: the board canvas sets this, and
+ * it answers whether the drop was taken. A panel in a window of its own cannot drag onto
+ * the board.
+ */
+let thingDrop: ((component: string, clientX: number, clientY: number) => boolean) | null = null;
+export function setThingDrop(f: typeof thingDrop) {
+  thingDrop = f;
+}
+export function dropThing(component: string, clientX: number, clientY: number): boolean {
+  return thingDrop?.(component, clientX, clientY) ?? false;
+}
 export const useEditor = editor.use;
 
 export const TOOLS: { tool: Tool; label: string; key: string; hint: string }[] = [

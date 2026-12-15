@@ -5,7 +5,7 @@ import { AppMark } from '../graphics/AppMark';
 import { CroswellMark } from '../graphics/Logo';
 import { closeProject, pack, save } from '../lib/actions';
 import { installUpdate } from '../lib/desktop/updater';
-import { useLayout } from '../lib/layout';
+import { dockedOn, useLayout } from '../lib/layout';
 import { isDesktop } from '../lib/platform';
 import { panelView, useApp } from '../lib/store';
 import { MainPanelProvider } from '../panels/context';
@@ -60,15 +60,19 @@ function TopBar() {
 /**
  * The workspace (SPEC: Editors and tooling): the board canvas in the back as the main
  * window, with the editor windows docked around it: the project tree on the left, the
- * properties panel on the right, the console and log along the bottom.
+ * properties panel on the right, and along the bottom the console and log, the component
+ * editor and the data table, as tabs.
  */
 export function Workspace() {
   const container = useRef<HTMLDivElement>(null);
   const lay = useLayout((l) => l);
-  const docked = { tree: !lay.floating.tree, properties: !lay.floating.properties, console: !lay.floating.console };
+  const docked = { tree: !lay.floating.tree, properties: !lay.floating.properties };
+  // The bottom dock holds the console, the component editor and the data table as tabs.
+  const bottomTabs = dockedOn('bottom', lay);
+  const bottomTab = bottomTabs.includes(lay.bottomTab) ? lay.bottomTab : bottomTabs[0];
   const left = docked.tree ? lay.left : 0;
   const right = docked.properties ? lay.right : 0;
-  const bottom = docked.console ? lay.bottom : 0;
+  const bottom = bottomTab ? lay.bottom : 0;
 
   return (
     <MainPanelProvider>
@@ -88,9 +92,9 @@ export function Workspace() {
               <Splitter side="right" />
             </div>
           )}
-          {docked.console && (
+          {bottomTab && (
             <div className="absolute bottom-0 z-10 border-t border-line" style={{ left, right, height: bottom }}>
-              <DockedPanel id="console" container={container} />
+              <DockedPanel key={bottomTab} id={bottomTab} tabs={bottomTabs} container={container} />
               <Splitter side="bottom" />
             </div>
           )}

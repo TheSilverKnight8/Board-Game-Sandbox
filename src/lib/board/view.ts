@@ -2,7 +2,8 @@ import type { Selection } from '../store';
 import type { BrokenFile } from './files';
 import { bounds, type Pt, type Rect } from './geometry';
 import type { Library } from './library';
-import { cellFill, describe, indexOf, nodeCells, nodePos, type Angle, type BoardDoc, type Direction } from './model';
+import { cellFill, describe, indexOf, nodeCells, nodePos, parseSeatCopyId, seatCopyAt, type Angle, type BoardDoc, type Direction } from './model';
+import type { Holding, Limit, Rules, StartThing } from '../things/model';
 import type { Unit } from './units';
 
 /**
@@ -28,13 +29,31 @@ export interface ChannelEnd {
 }
 
 export type SelectionDetail =
-  | { kind: 'zone'; id: string; name: string; rect: Rect; cells: number; nodes: number; channels: number }
+  | { kind: 'zone'; id: string; name: string; rect: Rect; cells: number; nodes: number; channels: number; perSeat: boolean; art: string | null }
+  | { kind: 'seat-copy'; id: string; zone: string; zoneName: string; seat: number; x: number; y: number; degrees: number }
   | { kind: 'cell'; id: string; zone: string; zoneName: string; corners: number; size: { w: number; h: number }; fill: string | null; shownFill: string | null; centreNode: string | null; nodes: string[] }
-  | { kind: 'node'; id: string; name: string; type: string | null; zone: string; zoneName: string; placement: string; free: boolean; pos: Pt; cells: string[]; channels: { id: string; other: ChannelEnd }[] }
+  | {
+      kind: 'node';
+      id: string;
+      name: string;
+      type: string | null;
+      zone: string;
+      zoneName: string;
+      perSeat: boolean;
+      placement: string;
+      free: boolean;
+      pos: Pt;
+      cells: string[];
+      channels: { id: string; other: ChannelEnd }[];
+      holds: Holding;
+      things: StartThing[];
+      resources: Record<string, number>;
+      limits: Record<string, Limit>;
+    }
   | { kind: 'channel'; id: string; type: string | null; from: ChannelEnd; to: ChannelEnd; shown: boolean; oneWay: boolean; crossZone: boolean }
   | { kind: 'many'; zones: string[]; cells: string[]; nodes: string[]; channels: string[]; nodeType: string | null | 'mixed'; channelType: string | null | 'mixed' }
-  | { kind: 'node-type'; id: string; name: string; color: string; uses: number }
-  | { kind: 'channel-type'; id: string; name: string; color: string; direction: Direction; angle: Angle; uses: number }
+  | { kind: 'node-type'; id: string; name: string; color: string; uses: number; holds: Holding; allow: Rules; block: Rules }
+  | { kind: 'channel-type'; id: string; name: string; color: string; direction: Direction; angle: Angle; uses: number; allow: Rules; block: Rules }
   | { kind: 'layout'; id: string; name: string; cells: number; nodes: number; channels: number }
   | { kind: 'library-layout'; file: string; id: string; name: string; cells: number; nodes: number; channels: number; types: string[] }
   | { kind: 'library-channel-type'; file: string; id: string; name: string; color: string; direction: Direction; angle: Angle }
@@ -79,12 +98,17 @@ export function boardPanelView(doc: BoardDoc, broken: BrokenFile[], library: Lib
   const sel = selection;
   if (sel?.kind === 'board') {
     const ents = sel.ids.map((id) => index.entities.get(id)).filter((e) => !!e);
-    if (ents.length === 0) detail = sel.ids.length ? { kind: 'missing' } : null;
+    const copy = sel.ids.length === 1 ? parseSeatCopyId(sel.ids[0]) : null;
+    const copyZone = copy ? index.entities.get(copy.zone) : undefined;
+    if (copy && copyZone?.kind === 'zone') {
+      const at = seatCopyAt(copyZone.zone, copy.seat);
+      detail = { kind: 'seat-copy', id: sel.ids[0], zone: copyZone.zone.id, zoneName: copyZone.zone.name, seat: copy.seat, x: at.x, y: at.y, degrees: at.degrees };
+    } else if (ents.length === 0) detail = sel.ids.length ? { kind: 'missing' } : null;
     else if (ents.length === 1) {
       const e = ents[0];
       if (e.kind === 'zone') {
         const z = e.zone;
-        detail = { kind: 'zone', id: z.id, name: z.name, rect: z.rect, cells: z.cells.length, nodes: z.nodes.length, channels: z.channels.length };
+        detail = { kind: 'zone', id: z.id, name: z.name, rect: z.rect, cells: z.cells.length, nodes: z.nodes.length, channels: z.channels.length, perSeat: z.perSeat, art: z.art };
       } else if (e.kind === 'cell') {
         const { zone, cell } = e;
         const b = bounds(cell.points);
@@ -117,11 +141,16 @@ export function boardPanelView(doc: BoardDoc, broken: BrokenFile[], library: Lib
           type: node.type,
           zone: zone.id,
           zoneName: zone.name,
+          perSeat: zone.perSeat,
           placement: placement(doc, node.id),
           free: node.anchor.at === 'free',
           pos: nodePos(zone, node),
           cells: nodeCells(zone, node),
           channels,
+          holds: (node.type && index.nodeTypes.get(node.type)?.holds) || 'stack',
+          things: node.things,
+          resources: node.resources,
+          limits: node.limits,
         };
       } else {
         const c = e.channel;

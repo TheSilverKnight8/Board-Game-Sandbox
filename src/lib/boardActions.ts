@@ -3,7 +3,7 @@ import { choose, openDialog, promptText } from '../components/dialogs';
 import { GridDialog } from '../components/GridDialog';
 import { readBoard, writeBoard } from './board/files';
 import { libraryChannelTypeBytes, libraryChannelTypeFile, libraryLayoutBytes, libraryLayoutFile, readLibrary } from './board/library';
-import { indexOf, type BoardDoc } from './board/model';
+import { indexOf, parseSeatCopyId, type BoardDoc } from './board/model';
 import { applyOp, layoutTypes, OpError, type BoardOp } from './board/ops';
 import type { GridSpec } from './board/generate';
 import { editor } from './editorState';
@@ -62,7 +62,14 @@ function selectAfter(op: BoardOp, ids: string[], doc: BoardDoc): Selection {
 function prune(sel: Selection, doc: BoardDoc): Selection {
   const index = indexOf(doc);
   if (sel?.kind === 'board') {
-    const ids = sel.ids.filter((id) => index.entities.has(id));
+    const seats = app.get().project?.manifest.players.max ?? 1;
+    const ids = sel.ids.filter((id) => {
+      if (index.entities.has(id)) return true;
+      // A seat's copy of a per-seat zone stays selectable while its zone is per seat and the seat exists.
+      const copy = parseSeatCopyId(id);
+      const z = copy && index.entities.get(copy.zone);
+      return !!copy && z?.kind === 'zone' && z.zone.perSeat && copy.seat >= 2 && copy.seat <= seats;
+    });
     if (ids.length === sel.ids.length) return sel;
     return ids.length ? { kind: 'board', ids } : null;
   }
