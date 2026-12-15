@@ -86,7 +86,7 @@ Templates and presets are marked "planned" in SPEC; they are in stages 2 and 3 b
 | Menus | The Mac menu bar: the app menu (About, Check for Updates…, Hide, Quit), File (New Project… Cmd+N, Open Project Folder… Cmd+O, Open Packed Project… Shift+Cmd+O, Save Cmd+S, Pack Project…, Close Project), Edit (so copy, paste and undo work in text fields), Window. The shortcuts work from floating panel windows too. |
 | Quit | The app's own Quit (Cmd+Q) asks about unsaved changes. A quit from the Dock's menu or at logout cannot be stopped by the app, so it does not ask. |
 | Home | The full logo, the app's name and version, New project, Open project folder, Open packed project, why the last open failed (if it did), and an update when there is one. |
-| App icon | Three hexes of a board, two outlined in cream and one in red, on navy. |
+| App icon | Three hexes of a board, two outlined in cream and one in red, on navy. (Since 0.2.1 the red hex is at the top right: Caleb, at the Stage 2 checkpoint.) |
 
 ### Builder's additions in Stage 1 (not named in the spec; easy to remove)
 
@@ -176,6 +176,7 @@ Files are written the same way every time (fixed key order, short number lists o
 | --- | --- |
 | A square grid with centre, edge and corner nodes looked like one fully linked lattice: neighbour channels ran straight over the edge nodes between squares without joining them. | Caleb: "Route through edge nodes". A neighbour channel is now centre → edge node → centre, two channels per pair, as along-edge channels already were; on hexes too. A test checks that no generated channel passes over a node it does not join. |
 | Zones could be selected only in the tree, not on the canvas. | A click on a zone's empty space selects it (before, only its name tab and border did). A drag there still selects an area. |
+| Caleb: turn the logo 120° so the red hexagon is at the top right instead of the bottom. | The app mark, the favicon and the Mac icon turned 120° counter-clockwise: the red hex is now at the top right, the outlined hexes at the top left and the bottom. |
 
 Still as before: cell outlines are drawn through every corner and edge node, and the three kinds of node look alike. Diagonal neighbour channels pass over the corner node they cross, and **Connect touching cells** joins centres directly, over a shared edge node. Each is left as it is until Caleb says otherwise.
 
