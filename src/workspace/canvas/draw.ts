@@ -1,7 +1,8 @@
 import { centroid, type Pt } from '../../lib/board/geometry';
-import { cellFill, indexOf, nodePos, type BoardDoc, type SavedLayout } from '../../lib/board/model';
+import { cellFill, indexOf, nodePos, type BoardDoc, type SavedLayout, type Zone } from '../../lib/board/model';
 import { gridStep, gridSteps, type Unit } from '../../lib/board/units';
-import { NODE_R, TAB_H, channelEnds, toScreen, zoneHandles, zoneTab, type Xf } from './hit';
+import { NODE_R, SEAT_SWATCH, TAB_H, channelEnds, tabLabel, toScreen, zoneHandles, zoneTab, type Xf } from './hit';
+import { copyTransform, drawNodeThings, drawResources, drawZoneArt, layoutNode, seatCopies, type SeatCopyView, type ThingsContext } from './things';
 
 export interface Palette {
   surface: string;
@@ -47,6 +48,8 @@ export interface Overlay {
   marker?: { p: Pt; kind: string } | null;
   /** A saved layout following the pointer. */
   ghost?: { layout: SavedLayout; at: Pt; degrees: number } | null;
+  /** The node a component dragged from the project tree would land on. */
+  dropOn?: string | null;
 }
 
 function alpha(hex: string, a: number): string {
@@ -99,99 +102,17 @@ export function drawGrid(ctx: CanvasRenderingContext2D, xf: Xf, w: number, h: nu
   }
 }
 
-export function drawBoard(ctx: CanvasRenderingContext2D, doc: BoardDoc, xf: Xf, pal: Palette, ov: Overlay) {
+export function drawBoard(ctx: CanvasRenderingContext2D, doc: BoardDoc, xf: Xf, pal: Palette, ov: Overlay, tc: ThingsContext | null = null) {
   const index = indexOf(doc);
-  const measure = (t: string) => {
-    ctx.font = FONT;
-    return ctx.measureText(t).width;
-  };
-
-  // Zones: the physical boards, mats and areas on the table.
-  for (const z of doc.zones) {
-    const [x0, y0] = toScreen(xf, [z.rect.x, z.rect.y]);
-    const w = z.rect.w * xf.zoom;
-    const h = z.rect.h * xf.zoom;
-    const sel = ov.selected.has(z.id);
-    ctx.fillStyle = pal.zone;
-    ctx.shadowColor = 'rgba(0, 38, 87, 0.12)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 2;
-    ctx.fillRect(x0, y0, w, h);
-    ctx.shadowColor = 'transparent';
-    ctx.lineWidth = sel ? 2 : 1;
-    ctx.strokeStyle = sel ? pal.accent : ov.hover === z.id ? alpha(pal.navy, 0.6) : alpha(pal.navy, 0.35);
-    ctx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
-    const tab = zoneTab(xf, z, measure);
-    ctx.fillStyle = sel ? pal.accent : pal.navy;
-    ctx.fillRect(tab.x, tab.y, tab.w, TAB_H);
-    ctx.fillStyle = pal.cream;
-    ctx.font = FONT;
-    ctx.textBaseline = 'middle';
-    ctx.fillText(z.name || z.id, tab.x + 8, tab.y + TAB_H / 2 + 0.5);
-  }
-
-  // Cells.
-  for (const z of doc.zones)
-    for (const c of z.cells) {
-      if (c.points.length < 2) continue;
-      polygon(ctx, xf, c.points);
-      const fill = cellFill(doc, z, c);
-      ctx.fillStyle = fill ? alpha(fill, 0.55) : alpha(pal.navy, 0.05);
-      ctx.fill();
-      const sel = ov.selected.has(c.id);
-      ctx.lineWidth = sel ? 2.5 : ov.hover === c.id ? 1.6 : 1;
-      ctx.strokeStyle = sel ? pal.accent : alpha(pal.navy, ov.hover === c.id ? 0.8 : 0.55);
-      ctx.stroke();
+  // Each seat's copy of a per-seat zone lies on the table like any zone, under the zones themselves.
+  if (tc)
+    for (const c of seatCopies(doc, tc.players)) {
+      ctx.save();
+      ctx.transform(...copyTransform(xf, c));
+      drawZones(ctx, doc, [c.zone], xf, pal, ov, tc, c);
+      ctx.restore();
     }
-
-  // Channels.
-  for (const z of doc.zones)
-    for (const c of z.channels) {
-      const ends = channelEnds(doc, xf, c.from, c.to);
-      if (!ends) continue;
-      const type = c.type ? index.channelTypes.get(c.type) : undefined;
-      const sel = ov.selected.has(c.id);
-      const color = sel ? pal.accent : type?.color ?? alpha(pal.navy, 0.7);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = sel ? 3 : ov.hover === c.id ? 2.6 : 2;
-      ctx.setLineDash(c.shown ? [] : [5, 4]);
-      ctx.beginPath();
-      ctx.moveTo(...ends[0]);
-      ctx.lineTo(...ends[1]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      if (type?.direction === 'one_way') arrowHead(ctx, ends[0], ends[1], color);
-    }
-
-  // Nodes.
-  const showNames = xf.zoom >= 1.2;
-  for (const z of doc.zones)
-    for (const n of z.nodes) {
-      const [x, y] = toScreen(xf, nodePos(z, n));
-      const type = n.type ? index.nodeTypes.get(n.type) : undefined;
-      const sel = ov.selected.has(n.id);
-      ctx.beginPath();
-      if (n.anchor.at === 'free') ctx.rect(x - NODE_R, y - NODE_R, NODE_R * 2, NODE_R * 2);
-      else ctx.arc(x, y, NODE_R, 0, Math.PI * 2);
-      ctx.fillStyle = type?.color ?? pal.surface;
-      ctx.fill();
-      ctx.lineWidth = sel ? 2.5 : 1.5;
-      ctx.strokeStyle = sel ? pal.accent : ov.hover === n.id ? pal.navy : alpha(pal.navy, 0.85);
-      ctx.stroke();
-      if (sel) {
-        ctx.beginPath();
-        ctx.arc(x, y, NODE_R + 4, 0, Math.PI * 2);
-        ctx.strokeStyle = alpha(pal.accent, 0.5);
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-      if (showNames && n.name) {
-        ctx.font = SMALL_FONT;
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = pal.navy;
-        ctx.fillText(n.name, x + NODE_R + 4, y);
-      }
-    }
+  drawZones(ctx, doc, doc.zones, xf, pal, ov, tc, null);
 
   // Handles on a single selected zone.
   if (ov.selected.size === 1) {
@@ -207,6 +128,137 @@ export function drawBoard(ctx: CanvasRenderingContext2D, doc: BoardDoc, xf: Xf, 
   }
 
   drawOverlay(ctx, xf, pal, ov);
+}
+
+/**
+ * Zones with their art, cells, channels, things and nodes, in layers. For a seat's copy,
+ * the canvas is already turned and moved to it; only the zone's own channels are drawn.
+ */
+function drawZones(ctx: CanvasRenderingContext2D, doc: BoardDoc, zones: readonly Zone[], xf: Xf, pal: Palette, ov: Overlay, tc: ThingsContext | null, copy: SeatCopyView | null) {
+  const index = indexOf(doc);
+  const measure = (t: string) => {
+    ctx.font = FONT;
+    return ctx.measureText(t).width;
+  };
+  const zoneSel = (z: Zone) => ov.selected.has(copy ? copy.id : z.id);
+  const zoneHover = (z: Zone) => ov.hover === (copy ? copy.id : z.id);
+  const seatOf = (z: Zone) => (copy ? copy.seat : z.perSeat ? 1 : null);
+
+  // Zones: the physical boards, mats and areas on the table.
+  for (const z of zones) {
+    const [x0, y0] = toScreen(xf, [z.rect.x, z.rect.y]);
+    const w = z.rect.w * xf.zoom;
+    const h = z.rect.h * xf.zoom;
+    const sel = zoneSel(z);
+    ctx.fillStyle = pal.zone;
+    ctx.shadowColor = 'rgba(0, 38, 87, 0.12)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+    ctx.fillRect(x0, y0, w, h);
+    ctx.shadowColor = 'transparent';
+    if (tc) drawZoneArt(ctx, doc, xf, tc, z, seatOf(z) ?? 1);
+    ctx.lineWidth = sel ? 2 : 1;
+    ctx.strokeStyle = sel ? pal.accent : zoneHover(z) ? alpha(pal.navy, 0.6) : alpha(pal.navy, 0.35);
+    if (copy) ctx.setLineDash([6, 3]);
+    ctx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
+    ctx.setLineDash([]);
+    const seat = seatOf(z);
+    const label = tabLabel(z, seat ?? 1, tc?.players ?? null);
+    const tab = zoneTab(xf, z, measure, label);
+    ctx.fillStyle = sel ? pal.accent : pal.navy;
+    ctx.fillRect(tab.x, tab.y, tab.w, TAB_H);
+    ctx.fillStyle = pal.cream;
+    ctx.font = FONT;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, tab.x + 8, tab.y + TAB_H / 2 + 0.5);
+    if (seat !== null && tc) {
+      // Whose copy it is: the seat's colour at the end of the tab.
+      ctx.fillStyle = tc.players.seats[seat - 1]?.color ?? pal.muted;
+      ctx.fillRect(tab.x + tab.w - SEAT_SWATCH - 6, tab.y + (TAB_H - SEAT_SWATCH) / 2, SEAT_SWATCH, SEAT_SWATCH);
+      ctx.strokeStyle = pal.cream;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(tab.x + tab.w - SEAT_SWATCH - 6 + 0.5, tab.y + (TAB_H - SEAT_SWATCH) / 2 + 0.5, SEAT_SWATCH - 1, SEAT_SWATCH - 1);
+    }
+  }
+
+  // Cells.
+  for (const z of zones)
+    for (const c of z.cells) {
+      if (c.points.length < 2) continue;
+      polygon(ctx, xf, c.points);
+      const fill = cellFill(doc, z, c);
+      ctx.fillStyle = fill ? alpha(fill, z.art ? 0.35 : 0.55) : alpha(pal.navy, z.art ? 0.02 : 0.05);
+      ctx.fill();
+      const sel = !copy && ov.selected.has(c.id);
+      ctx.lineWidth = sel ? 2.5 : !copy && ov.hover === c.id ? 1.6 : 1;
+      ctx.strokeStyle = sel ? pal.accent : alpha(pal.navy, !copy && ov.hover === c.id ? 0.8 : 0.55);
+      ctx.stroke();
+    }
+
+  // Channels: a copy shows only those that stay inside its zone.
+  const inZone = (z: Zone, id: string) => id === z.id || z.nodes.some((n) => n.id === id);
+  for (const z of zones)
+    for (const c of z.channels) {
+      if (copy && !(inZone(z, c.from) && inZone(z, c.to))) continue;
+      const ends = channelEnds(doc, xf, c.from, c.to);
+      if (!ends) continue;
+      const type = c.type ? index.channelTypes.get(c.type) : undefined;
+      const sel = !copy && ov.selected.has(c.id);
+      const color = sel ? pal.accent : type?.color ?? alpha(pal.navy, 0.7);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = sel ? 3 : !copy && ov.hover === c.id ? 2.6 : 2;
+      ctx.setLineDash(c.shown ? [] : [5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(...ends[0]);
+      ctx.lineTo(...ends[1]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (type?.direction === 'one_way') arrowHead(ctx, ends[0], ends[1], color);
+    }
+
+  // What nodes start with, then their resource counts.
+  if (tc)
+    for (const z of zones)
+      for (const n of z.nodes) {
+        const l = layoutNode(doc, z, n, xf);
+        if (l) drawNodeThings(ctx, xf, tc, l, copy ? copy.seat : z.perSeat ? 1 : null, { navy: pal.navy, cream: pal.cream });
+        const below = l?.box ? (l.box.y + l.box.h - nodePos(z, n)[1]) * xf.zoom : NODE_R;
+        drawResources(ctx, doc, xf, tc, z, n, Math.max(NODE_R, below), { navy: pal.navy, surface: pal.surface });
+      }
+
+  // Nodes.
+  const showNames = xf.zoom >= 1.2;
+  for (const z of zones)
+    for (const n of z.nodes) {
+      const [x, y] = toScreen(xf, nodePos(z, n));
+      const type = n.type ? index.nodeTypes.get(n.type) : undefined;
+      const sel = ov.selected.has(n.id);
+      const hover = ov.hover === n.id || (ov.dropOn === n.id && !copy);
+      ctx.beginPath();
+      if (n.anchor.at === 'free') ctx.rect(x - NODE_R, y - NODE_R, NODE_R * 2, NODE_R * 2);
+      else ctx.arc(x, y, NODE_R, 0, Math.PI * 2);
+      // Over what it holds, a node is only outlined, so the things show.
+      if (!tc || n.things.length === 0) {
+        ctx.fillStyle = type?.color ?? pal.surface;
+        ctx.fill();
+      }
+      ctx.lineWidth = sel ? 2.5 : 1.5;
+      ctx.strokeStyle = sel ? pal.accent : hover ? pal.navy : alpha(pal.navy, 0.85);
+      ctx.stroke();
+      if (sel || (ov.dropOn === n.id && !copy)) {
+        ctx.beginPath();
+        ctx.arc(x, y, NODE_R + 4, 0, Math.PI * 2);
+        ctx.strokeStyle = alpha(pal.accent, sel ? 0.5 : 0.9);
+        ctx.lineWidth = sel ? 1.5 : 2.5;
+        ctx.stroke();
+      }
+      if (showNames && n.name) {
+        ctx.font = SMALL_FONT;
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = pal.navy;
+        ctx.fillText(n.name, x + NODE_R + 4, y);
+      }
+    }
 }
 
 function drawOverlay(ctx: CanvasRenderingContext2D, xf: Xf, pal: Palette, ov: Overlay) {

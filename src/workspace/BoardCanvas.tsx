@@ -3,11 +3,13 @@ import { promptText } from '../components/dialogs';
 import { cx } from '../components/ui';
 import { edit, openGenerator, selectionFor } from '../lib/boardActions';
 import { bounds, dist, rectFrom, rectPoints, type Pt, type Rect } from '../lib/board/geometry';
-import { indexOf, nodePos, type BoardDoc } from '../lib/board/model';
+import { indexOf, nodePos, parseSeatCopyId, seatCopyAt, type BoardDoc } from '../lib/board/model';
 import { applyOp } from '../lib/board/ops';
 import { formatLength } from '../lib/board/units';
-import { editor, useEditor, type Tool } from '../lib/editorState';
-import { app, selectedIds, useApp } from '../lib/store';
+import { editor, setThingDrop, useEditor, type Tool } from '../lib/editorState';
+import { app, log, selectedIds, useApp } from '../lib/store';
+import { useAssetVersion } from '../lib/things/assetCache';
+import type { ThingsContext } from './canvas/things';
 import { FONT, drawBoard, drawGrid, readPalette, type Overlay } from './canvas/draw';
 import { endAt, hitTest, nodeSpot, snapPoint, snapToGrid, toScreen, toTable, zoneHandles, type Handle, type Xf } from './canvas/hit';
 import { Toolbar } from './canvas/Toolbar';
@@ -87,6 +89,8 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
   const unit = useApp((s) => s.project?.manifest.unit ?? 'cm');
   const step = useApp((s) => s.project?.manifest.snap ?? 5);
   const ed = useEditor((e) => e);
+  const players = useApp((s) => s.project?.manifest.players ?? null);
+  const assetVersion = useAssetVersion();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>(EMPTY_VIEW);
   const [act, setActState] = useState<Interaction>(null);
@@ -195,13 +199,24 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
 
   const placingLayout = ed.placing && board ? board.layouts.find((l) => l.id === ed.placing!.layout) ?? null : null;
 
+  // The page point a component dragged from the project tree is at, in the canvas.
+  const dragS = useMemo((): Pt | null => {
+    if (!ed.thingDrag) return null;
+    const r = canvasRef.current?.getBoundingClientRect();
+    return r ? [ed.thingDrag.x - r.left, ed.thingDrag.y - r.top] : null;
+  }, [ed.thingDrag]);
+
   const overlay: Overlay = useMemo(() => {
     const cursorT = cursorS ? toTable(xf, cursorS) : null;
     const ov: Overlay = { selected, hover: null };
     if (!board) return ov;
     if (!act && cursorS) {
-      const h = hitTest(board, xf, cursorS, measure);
+      const h = hitTest(board, xf, cursorS, measure, players);
       ov.hover = h ? h.id : null;
+    }
+    if (dragS) {
+      const h = hitTest(board, xf, dragS, measure, players);
+      ov.dropOn = h?.kind === 'node' ? h.id : null;
     }
     if (placingLayout && cursorT) ov.ghost = { layout: placingLayout, at: snapOn ? snapToGrid(cursorT, step) : cursorT, degrees: ed.placing!.degrees };
     if (act?.kind === 'marquee') ov.rect = { a: act.a, b: act.b, space: 'screen', style: 'select' };
@@ -221,7 +236,32 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
       ov.marker = { p: spot.pos, kind: spot.label };
     }
     return ov;
-  }, [board, act, cursorS, xf, selected, ed.tool, ed.placing, placingLayout, poly, step, snapOn]);
+  }, [board, act, cursorS, xf, selected, ed.tool, ed.placing, placingLayout, poly, step, snapOn, players, dragS]);
+
+  const things: ThingsContext | null = useMemo(
+    () => (board && players ? { players, assets: new Map(board.assets.map((a) => [a.id, { hash: a.hash }])), version: assetVersion, dpr: window.devicePixelRatio || 1 } : null),
+    [board, players, assetVersion],
+  );
+
+  // A component dropped from the project tree starts the game on the node it lands on.
+  useEffect(() => {
+    setThingDrop((component, clientX, clientY) => {
+      const doc = app.get().board;
+      const r = canvasRef.current?.getBoundingClientRect();
+      if (!doc || !r) return false;
+      const s: Pt = [clientX - r.left, clientY - r.top];
+      if (s[0] < 0 || s[1] < 0 || s[0] > r.width || s[1] > r.height) return false;
+      const h = hitTest(doc, xfRef.current, s, measure, app.get().project?.manifest.players ?? null);
+      if (h?.kind !== 'node') {
+        log('info', 'Drop a component on a node to start the game there.');
+        return false;
+      }
+      const ok = edit({ op: 'add-start', node: h.id, thing: { component, copies: 1, face: null, owner: null } });
+      if (ok) app.set({ selection: selectionFor([h.id]) });
+      return ok;
+    });
+    return () => setThingDrop(null);
+  }, []);
 
   // ---- Drawing --------------------------------------------------------------------
   useEffect(() => {
@@ -236,8 +276,8 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
     ctx.fillStyle = pal.table;
     ctx.fillRect(0, 0, size.w, size.h);
     drawGrid(ctx, xf, size.w, size.h, unit, pal);
-    if (shownDoc) drawBoard(ctx, shownDoc, xf, pal, overlay);
-  }, [size, xf, shownDoc, overlay, unit]);
+    if (shownDoc) drawBoard(ctx, shownDoc, xf, pal, overlay, things);
+  }, [size, xf, shownDoc, overlay, unit, things]);
 
   // ---- Zooming and panning with the trackpad or wheel -------------------------------
   useEffect(() => {
@@ -428,7 +468,12 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
             }
           }
         }
-        const hit = hitTest(board, xf, s, measure);
+        const hit = hitTest(board, xf, s, measure, players);
+        if (hit?.kind === 'node' && hit.copy) {
+          // A node on a seat's copy is the zone's own node: it is selected, not moved from here.
+          select(e.shiftKey ? (ids.includes(hit.id) ? ids.filter((x) => x !== hit.id) : [...ids, hit.id]) : [hit.id]);
+          return;
+        }
         if (hit && hit.kind !== 'zone-inside') {
           let next = ids;
           if (e.shiftKey) next = ids.includes(hit.id) ? ids.filter((x) => x !== hit.id) : [...ids, hit.id];
@@ -658,6 +703,14 @@ function moveSnap(doc: BoardDoc, ids: string[], raw: Pt, step: number, xf: Xf): 
       if (moving.length < 400) moving.push(...e.cell.points);
     }
     if (e.kind === 'node' && e.node.anchor.at === 'free') ref ??= e.node.anchor.pos;
+  }
+  for (const id of ids) {
+    const c = parseSeatCopyId(id);
+    const z = c && index.entities.get(c.zone);
+    if (c && z?.kind === 'zone') {
+      const at = seatCopyAt(z.zone, c.seat);
+      ref ??= [at.x, at.y];
+    }
   }
   if (moving.length) {
     const reach = 9 / xf.zoom;

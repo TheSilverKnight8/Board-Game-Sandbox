@@ -1060,7 +1060,7 @@ export function ZoneArtField({ value, onChange }: { value: string | null; onChan
   const images = things.assets.filter((a) => a.type === 'image');
   const known = !value || images.some((a) => a.id === value) || things.templates.some((t) => t.components.some((c) => c.id === value));
   return (
-    <Field label="Art" hint="An image fills the zone; a component (a board or a mat) shows at its real size, in the middle.">
+    <Field label="Art" hint="An image is fitted inside the zone; a component (a board or a mat) shows at its real size, in the middle.">
       <Select aria-label="Zone art" value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} className={selectClass}>
         <option value="">None</option>
         {!known && <option value={value!}>{value} (missing)</option>}

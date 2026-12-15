@@ -1,5 +1,7 @@
 import { centroid, closestOnSegment, dist, distToSegment, edgeMidpoint, pointInPolygon, rectBorderPoint, type Pt, type Rect } from '../../lib/board/geometry';
-import { endpointPos, indexOf, nodePos, type Anchor, type BoardDoc, type Zone } from '../../lib/board/model';
+import { endpointPos, indexOf, nodePos, parseSeatCopyId, type Anchor, type BoardDoc, type Zone } from '../../lib/board/model';
+import type { Players } from '../../lib/things/model';
+import { fromCopy, layoutNode, seatCopies } from './things';
 
 /** Screen and table coordinates: screen = origin + table × zoom (zoom in points per millimetre). */
 export interface Xf {
@@ -13,15 +15,25 @@ export const toTable = (xf: Xf, s: Pt): Pt => [(s[0] - xf.ox) / xf.zoom, (s[1] -
 
 export const NODE_R = 5.5;
 export const TAB_H = 20;
+/** The seat's colour square on the tab of a per-seat zone and its copies. */
+export const SEAT_SWATCH = 9;
+
+/** The text on a zone's tab: its name, and for a per-seat zone (or a copy of it) whose seat it is. */
+export function tabLabel(zone: Zone, seat: number, players: Players | null): string {
+  const name = zone.name || zone.id;
+  if (!zone.perSeat) return name;
+  return `${name} · ${players?.seats[seat - 1]?.name ?? `Seat ${seat}`}`;
+}
 
 /** The name tab drawn above a zone's top-left corner, in screen points. */
-export function zoneTab(xf: Xf, zone: Zone, measure: (text: string) => number): Rect {
+export function zoneTab(xf: Xf, zone: Zone, measure: (text: string) => number, label: string = zone.name || zone.id): Rect {
   const [x, y] = toScreen(xf, [zone.rect.x, zone.rect.y]);
-  return { x, y: y - TAB_H, w: measure(zone.name || zone.id) + 16, h: TAB_H };
+  return { x, y: y - TAB_H, w: measure(label) + 16 + (zone.perSeat ? SEAT_SWATCH + 6 : 0), h: TAB_H };
 }
 
 export type Hit =
-  | { kind: 'node'; id: string }
+  /** A node, or what it holds. `copy` when it was hit on a seat's copy of its zone. */
+  | { kind: 'node'; id: string; copy?: string }
   | { kind: 'channel'; id: string }
   | { kind: 'cell'; id: string }
   | { kind: 'zone-tab'; id: string }
@@ -41,13 +53,31 @@ export function channelEnds(doc: BoardDoc, xf: Xf, from: string, to: string): [P
   return [toScreen(xf, pa), toScreen(xf, pb)];
 }
 
-/** What is under a screen point, topmost first: nodes, channels, cells, then zones. */
-export function hitTest(doc: BoardDoc, xf: Xf, s: Pt, measure: (t: string) => number): Hit | null {
-  const t = toTable(xf, s);
-  for (let zi = doc.zones.length - 1; zi >= 0; zi--) {
-    const z = doc.zones[zi];
-    for (let i = z.nodes.length - 1; i >= 0; i--) if (dist(toScreen(xf, nodePos(z, z.nodes[i])), s) <= NODE_R + 3) return { kind: 'node', id: z.nodes[i].id };
+const inBox = (t: Pt, b: { x: number; y: number; w: number; h: number } | null) => !!b && t[0] >= b.x && t[0] <= b.x + b.w && t[1] >= b.y && t[1] <= b.y + b.h;
+
+/** A node under a screen point: its marker, or else the things it holds. */
+function nodeAt(doc: BoardDoc, xf: Xf, s: Pt, zones: readonly Zone[]): string | null {
+  for (let zi = zones.length - 1; zi >= 0; zi--) {
+    const z = zones[zi];
+    for (let i = z.nodes.length - 1; i >= 0; i--) if (dist(toScreen(xf, nodePos(z, z.nodes[i])), s) <= NODE_R + 3) return z.nodes[i].id;
   }
+  const t = toTable(xf, s);
+  for (let zi = zones.length - 1; zi >= 0; zi--) {
+    const z = zones[zi];
+    for (let i = z.nodes.length - 1; i >= 0; i--) if (z.nodes[i].things.length && inBox(t, layoutNode(doc, z, z.nodes[i], xf)?.box ?? null)) return z.nodes[i].id;
+  }
+  return null;
+}
+
+/**
+ * What is under a screen point, topmost first: nodes (and what they hold), channels,
+ * cells, zones, then the seats' copies of per-seat zones, which lie under the zones.
+ * On a copy, a node stands for the zone's own node; anything else there is the copy.
+ */
+export function hitTest(doc: BoardDoc, xf: Xf, s: Pt, measure: (t: string) => number, players: Players | null = null): Hit | null {
+  const t = toTable(xf, s);
+  const node = nodeAt(doc, xf, s, doc.zones);
+  if (node) return { kind: 'node', id: node };
   for (const z of doc.zones)
     for (const c of z.channels) {
       const ends = channelEnds(doc, xf, c.from, c.to);
@@ -59,7 +89,7 @@ export function hitTest(doc: BoardDoc, xf: Xf, s: Pt, measure: (t: string) => nu
   }
   for (let zi = doc.zones.length - 1; zi >= 0; zi--) {
     const z = doc.zones[zi];
-    const tab = zoneTab(xf, z, measure);
+    const tab = zoneTab(xf, z, measure, tabLabel(z, 1, players));
     if (s[0] >= tab.x && s[0] <= tab.x + tab.w && s[1] >= tab.y && s[1] <= tab.y + tab.h) return { kind: 'zone-tab', id: z.id };
     const [x0, y0] = toScreen(xf, [z.rect.x, z.rect.y]);
     const [x1, y1] = toScreen(xf, [z.rect.x + z.rect.w, z.rect.y + z.rect.h]);
@@ -68,6 +98,29 @@ export function hitTest(doc: BoardDoc, xf: Xf, s: Pt, measure: (t: string) => nu
     if (nearEdge) return { kind: 'zone-edge', id: z.id };
     if (inside) return { kind: 'zone-inside', id: z.id };
   }
+  if (players) {
+    const copies = seatCopies(doc, players);
+    for (let i = copies.length - 1; i >= 0; i--) {
+      const c = copies[i];
+      const at = fromCopy(xf, c, s);
+      const n = nodeAt(doc, xf, at, [c.zone]);
+      if (n) return { kind: 'node', id: n, copy: c.id };
+      const sub = zoneHit(xf, c.zone, at, measure, tabLabel(c.zone, c.seat, players));
+      if (sub) return { kind: sub, id: c.id };
+    }
+  }
+  return null;
+}
+
+/** Where a screen point is on a zone: its tab, its edge, inside it, or not on it. */
+function zoneHit(xf: Xf, z: Zone, s: Pt, measure: (t: string) => number, label: string): 'zone-tab' | 'zone-edge' | 'zone-inside' | null {
+  const tab = zoneTab(xf, z, measure, label);
+  if (s[0] >= tab.x && s[0] <= tab.x + tab.w && s[1] >= tab.y && s[1] <= tab.y + tab.h) return 'zone-tab';
+  const [x0, y0] = toScreen(xf, [z.rect.x, z.rect.y]);
+  const [x1, y1] = toScreen(xf, [z.rect.x + z.rect.w, z.rect.y + z.rect.h]);
+  const nearEdge = s[0] >= x0 - 4 && s[0] <= x1 + 4 && s[1] >= y0 - 4 && s[1] <= y1 + 4 && Math.min(Math.abs(s[0] - x0), Math.abs(s[0] - x1), Math.abs(s[1] - y0), Math.abs(s[1] - y1)) <= 4;
+  if (nearEdge) return 'zone-edge';
+  if (s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1) return 'zone-inside';
   return null;
 }
 
@@ -177,7 +230,7 @@ export function nodeSpot(doc: BoardDoc, xf: Xf, t: Pt, step: number, snapOn: boo
 /** A channel end under a screen point: a node, or else the zone the point is in. */
 export function endAt(doc: BoardDoc, xf: Xf, s: Pt, measure: (t: string) => number): string | null {
   const hit = hitTest(doc, xf, s, measure);
-  if (!hit) return null;
+  if (!hit || parseSeatCopyId(hit.id)) return null;
   if (hit.kind === 'node') return hit.id;
   if (hit.kind === 'zone-tab' || hit.kind === 'zone-edge' || hit.kind === 'zone-inside') return hit.id;
   const e = indexOf(doc).entities.get(hit.id);

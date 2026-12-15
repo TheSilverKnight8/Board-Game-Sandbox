@@ -94,3 +94,28 @@ export async function save(page: Page) {
   await page.keyboard.press('ControlOrMeta+s');
   await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
 }
+
+/** Makes a board edit through the app, as the panels do. Fails the test when it is refused. */
+export async function editBoard(page: Page, op: Record<string, unknown>) {
+  const ok = await page.evaluate((o) => (window as unknown as { __bgds: { board: { edit(op: unknown): boolean } } }).__bgds.board.edit(o), op);
+  expect(ok, `edit ${JSON.stringify(op)}`).toBe(true);
+}
+
+/** Puts a file in the app's in-memory folders, as if it were on disk. */
+export async function writeFile(page: Page, path: string, data: string | number[]) {
+  await page.evaluate(
+    ([p, d]) => {
+      const disk = (window as unknown as { __bgds: { disk: { write(path: string, data: Uint8Array): void } } }).__bgds.disk;
+      disk.write(p as string, typeof d === 'string' ? new TextEncoder().encode(d) : new Uint8Array(d as number[]));
+    },
+    [path, data] as const,
+  );
+}
+
+/** Answers the in-app path dialog the browser shows for a file picker. */
+export async function choosePath(page: Page, title: string, path: string) {
+  const dialog = page.getByRole('dialog', { name: title });
+  await dialog.getByLabel('Path').fill(path);
+  await dialog.getByRole('button', { name: 'Choose' }).click();
+  await expect(dialog).toHaveCount(0);
+}
