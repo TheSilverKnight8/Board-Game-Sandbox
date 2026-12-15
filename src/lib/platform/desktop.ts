@@ -18,6 +18,12 @@ export const desktopPlatform: Platform = {
     return typeof picked === 'string' ? picked : null;
   },
 
+  async pickFiles(title, filters, multiple = true) {
+    const picked = await open({ directory: false, multiple, title, filters });
+    if (!picked) return [];
+    return Array.isArray(picked) ? picked : [picked];
+  },
+
   async pickSaveFile(title, defaultPath, extension) {
     const picked = await save({ title, defaultPath, filters: [{ name: 'Packed project', extensions: [extension] }] });
     return picked ?? null;

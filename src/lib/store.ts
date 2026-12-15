@@ -1,5 +1,5 @@
 import { boardPanelView, type BoardPanelView, type SelectionDetail } from './board/view';
-import type { BrokenFile } from './board/files';
+import { isBoardPath, type BrokenFile } from './board/files';
 import { emptyLibrary, type Library } from './board/library';
 import type { BoardOp } from './board/ops';
 import type { BoardDoc } from './board/model';
@@ -7,8 +7,10 @@ import type { Unit } from './board/units';
 import { createStore } from './createStore';
 import { FOLDERS, ProjectError, folderOf, type FolderKey } from './project/format';
 import { isDirty, withManifest, type Project } from './project/project';
+import type { Players } from './things/model';
+import { thingsView, type ThingsView } from './things/view';
 
-export type PanelId = 'tree' | 'properties' | 'console';
+export type PanelId = 'tree' | 'properties' | 'console' | 'designer' | 'table';
 
 /**
  * What is selected: in the project tree, on the board canvas, or both. Board selections
@@ -22,7 +24,20 @@ export type Selection =
   | { kind: 'type'; id: string }
   | { kind: 'layout'; id: string }
   | { kind: 'library'; file: string }
+  /** A kind, template, component, resource or asset. */
+  | { kind: 'thing'; id: string }
+  /** Elements of a template's face, in the component editor. */
+  | { kind: 'elements'; template: string; face: string; ids: string[] }
+  | { kind: 'players' }
   | null;
+
+/** The template the component editor and the data table show, and the face being designed. */
+export interface DesignerState {
+  template: string | null;
+  face: string | null;
+  /** The component whose data the component editor shows, or null for the template's own placeholders. */
+  preview: string | null;
+}
 
 export interface ConsoleLine {
   id: number;
@@ -56,6 +71,7 @@ export interface AppState {
   /** What the app is doing that takes a moment ("Saving"), or null. */
   busy: string | null;
   update: UpdateState;
+  designer: DesignerState;
 }
 
 export const app = createStore<AppState>({
@@ -69,6 +85,7 @@ export const app = createStore<AppState>({
   homeError: null,
   busy: null,
   update: { kind: 'idle' },
+  designer: { template: null, face: null, preview: null },
 });
 export const useApp = app.use;
 
@@ -128,6 +145,8 @@ export interface PanelView {
   others: PanelFile[];
   board: BoardPanelView | null;
   detail: SelectionDetail | null;
+  things: ThingsView | null;
+  designer: DesignerState;
   selection: Selection;
   console: ConsoleLine[];
 }
@@ -150,9 +169,25 @@ export type PanelAction =
   | { type: 'library-add'; id: string }
   | { type: 'library-take'; file: string }
   | { type: 'library-remove'; file: string }
-  | { type: 'show'; ids: string[] };
+  | { type: 'show'; ids: string[] }
+  | { type: 'open-template'; id: string; panel: 'designer' | 'table' }
+  | { type: 'designer'; template?: string | null; face?: string | null; preview?: string | null }
+  | { type: 'import-assets' }
+  | { type: 'import-csv'; template: string }
+  | { type: 'delete-thing'; id: string }
+  | { type: 'add-kind' }
+  | { type: 'set-players'; players: Players };
 
 let lastView: { s: AppState; view: PanelView } | null = null;
+
+/** Folders whose files the tree shows as templates, tables and assets; their other files are listed under Other files. */
+const THINGS_FOLDERS: ReadonlySet<FolderKey> = new Set(['templates', 'tables', 'assets']);
+
+function ownsPath(path: string, files: ReadonlyMap<string, unknown>): boolean {
+  if (isBoardPath(path)) return true;
+  const m = /^tables\/([^/]+)\.csv$/.exec(path);
+  return !!m && files.has(`templates/${m[1]}.json`);
+}
 
 export function panelView(s: AppState = app.get()): PanelView {
   if (
@@ -163,12 +198,14 @@ export function panelView(s: AppState = app.get()): PanelView {
     lastView.s.history === s.history &&
     lastView.s.library === s.library &&
     lastView.s.selection === s.selection &&
-    lastView.s.console === s.console
+    lastView.s.console === s.console &&
+    lastView.s.designer === s.designer
   )
     return lastView.view;
   const p = s.project;
   const files = p ? [...p.files].map(([path, data]) => ({ path, size: data.length })) : [];
   const board = p && s.board ? boardPanelView(s.board, s.boardBroken, s.library, s.selection, p.manifest.unit) : null;
+  const things = p && s.board ? thingsView(s.board, p.manifest.players) : null;
   const view: PanelView = {
     open: !!p,
     name: p?.manifest.name ?? '',
@@ -180,9 +217,11 @@ export function panelView(s: AppState = app.get()): PanelView {
     canUndo: s.history.past.length > 0,
     canRedo: s.history.future.length > 0,
     folders: FOLDERS.map((f) => ({ ...f, files: files.filter((file) => folderOf(file.path)?.key === f.key) })),
-    others: files.filter((file) => file.path !== 'manifest.json' && !folderOf(file.path)),
+    others: files.filter((file) => file.path !== 'manifest.json' && (!folderOf(file.path) || (THINGS_FOLDERS.has(folderOf(file.path)!.key) && !ownsPath(file.path, p!.files)))),
     board: board?.view ?? null,
     detail: board?.detail ?? null,
+    things,
+    designer: s.designer,
     selection: s.selection,
     console: s.console,
   };

@@ -21,6 +21,8 @@ export interface Platform {
   pickFolder(title: string, startIn?: string): Promise<string | null>;
   pickFile(title: string, extension: string): Promise<string | null>;
   pickSaveFile(title: string, defaultPath: string, extension: string): Promise<string | null>;
+  /** Files to bring in, such as images or a CSV table. In a browser, paths separated by line breaks or commas. */
+  pickFiles(title: string, filters: { name: string; extensions: string[] }[], multiple?: boolean): Promise<string[]>;
   /** Every file under `root`, hidden files and folders (such as .git) left out, sorted by path. */
   readTree(root: string): Promise<FileEntry[]>;
   readFile(path: string): Promise<Uint8Array>;

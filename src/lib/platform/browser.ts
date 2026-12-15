@@ -45,6 +45,15 @@ export const browserPlatform: Platform = {
   pickFolder: (title, startIn) => promptPath(title, startIn ?? '/Projects'),
   pickFile: (title, extension) => promptPath(title, `/Projects/game.${extension}`),
   pickSaveFile: (title, defaultPath) => promptPath(title, defaultPath),
+  async pickFiles(title, _filters, multiple = true) {
+    const answer = await promptPath(title, '/Projects/');
+    if (!answer) return [];
+    const paths = answer
+      .split(/[\n,]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    return multiple ? paths : paths.slice(0, 1);
+  },
 
   async readTree(root) {
     if (!memoryDisk.dirs.has(root)) throw new Error(`Could not read ${root}: no such folder`);

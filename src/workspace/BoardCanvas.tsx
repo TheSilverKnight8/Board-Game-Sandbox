@@ -67,7 +67,8 @@ function zoneOfSelection(doc: BoardDoc | null, ids: string[]): string | null {
 
 function inputFocused() {
   const el = document.activeElement as HTMLElement | null;
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  // A panel that handles its own keys (the component editor's canvas) keeps them from the board.
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || !!el.closest('[data-own-keys]'));
 }
 
 const dialogOpen = () => !!document.querySelector('[role="dialog"]');

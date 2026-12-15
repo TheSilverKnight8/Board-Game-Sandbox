@@ -26,17 +26,21 @@ export interface Layout {
   bottom: number;
   /** Panels floating, with where they are: screen points in the desktop app, page points in a browser. */
   floating: Partial<Record<PanelId, Rect>>;
+  /** The panel showing in the bottom dock, which holds several as tabs. */
+  bottomTab: PanelId;
 }
 
 export const PANELS: Record<PanelId, { title: string; dock: DockSide }> = {
   tree: { title: 'Project', dock: 'left' },
   properties: { title: 'Properties', dock: 'right' },
   console: { title: 'Console and log', dock: 'bottom' },
+  designer: { title: 'Component editor', dock: 'bottom' },
+  table: { title: 'Data table', dock: 'bottom' },
 };
 export const PANEL_IDS = Object.keys(PANELS) as PanelId[];
 
-export const DOCK_LIMITS: Record<DockSide, [number, number]> = { left: [180, 560], right: [200, 600], bottom: [96, 520] };
-const DEFAULT: Layout = { left: 260, right: 300, bottom: 190, floating: {} };
+export const DOCK_LIMITS: Record<DockSide, [number, number]> = { left: [180, 560], right: [200, 600], bottom: [96, 720] };
+const DEFAULT: Layout = { left: 260, right: 300, bottom: 190, floating: {}, bottomTab: 'console' };
 const KEY = 'bgds.layout.v1';
 
 function clamp(n: number, [lo, hi]: [number, number]) {
@@ -59,6 +63,7 @@ function load(): Layout {
       right: clamp(Number(raw.right) || DEFAULT.right, DOCK_LIMITS.right),
       bottom: clamp(Number(raw.bottom) || DEFAULT.bottom, DOCK_LIMITS.bottom),
       floating,
+      bottomTab: PANEL_IDS.includes(raw.bottomTab as PanelId) && PANELS[raw.bottomTab as PanelId].dock === 'bottom' ? (raw.bottomTab as PanelId) : 'console',
     };
   } catch {
     return DEFAULT;
@@ -100,4 +105,19 @@ export function dockPanel(id: PanelId) {
 
 export function resetLayout() {
   layout.set({ ...DEFAULT, floating: {} });
+}
+
+/** The panels docked on a side, in their order. */
+export function dockedOn(side: DockSide, l: Layout = layout.get()): PanelId[] {
+  return PANEL_IDS.filter((id) => PANELS[id].dock === side && !l.floating[id]);
+}
+
+/**
+ * Brings a panel forward: the tab it is on in the bottom dock (made tall enough to work
+ * in), or its own window when it floats.
+ */
+export function showPanel(id: PanelId, minHeight = 0) {
+  const l = layout.get();
+  if (l.floating[id]) return;
+  if (PANELS[id].dock === 'bottom') layout.set({ bottomTab: id, bottom: Math.max(l.bottom, clamp(minHeight, DOCK_LIMITS.bottom)) });
 }

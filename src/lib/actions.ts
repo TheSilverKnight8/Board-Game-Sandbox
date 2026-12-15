@@ -1,7 +1,27 @@
 import { createElement } from 'react';
 import { choose, openDialog } from '../components/dialogs';
 import { NewProjectDialog, type NewProjectAnswer } from '../components/NewProjectDialog';
-import { addToLibrary, clearBoard, deleteType, edit, loadBoard, loadLibrary, openGenerator, placeLayout, redo, removeFromLibrary, saveLayout, takeFromLibrary, undo } from './boardActions';
+import {
+  addKind,
+  addToLibrary,
+  clearBoard,
+  deleteThing,
+  deleteType,
+  edit,
+  importAssets,
+  importCsv,
+  loadBoard,
+  loadLibrary,
+  openGenerator,
+  openTemplate,
+  placeLayout,
+  redo,
+  removeFromLibrary,
+  saveLayout,
+  setDesigner,
+  takeFromLibrary,
+  undo,
+} from './boardActions';
 import { editor } from './editorState';
 import { PACK_EXTENSION } from '../config';
 import { dockPanel } from './layout';
@@ -10,6 +30,7 @@ import { createProject, isDirty, openProject, packProject, saveProject, unpackPr
 import { app, errorText, log, renameProject, type PanelAction } from './store';
 import { withManifest } from './project/project';
 import { defaultSnap } from './board/units';
+import { readPlayers } from './project/format';
 
 /**
  * What the menus, Home and the workspace's buttons do. Anything that would lose unsaved
@@ -235,11 +256,34 @@ export function dispatchPanelAction(action: PanelAction) {
     case 'show':
       editor.set((e) => ({ showRequest: { ids: action.ids, n: (e.showRequest?.n ?? 0) + 1 } }));
       break;
+    case 'open-template':
+      openTemplate(action.id, action.panel);
+      break;
+    case 'designer':
+      setDesigner(action);
+      break;
+    case 'import-assets':
+      void importAssets();
+      break;
+    case 'import-csv':
+      void importCsv(action.template);
+      break;
+    case 'delete-thing':
+      void deleteThing(action.id);
+      break;
+    case 'add-kind':
+      void addKind();
+      break;
+    case 'set-players': {
+      const p = app.get().project;
+      if (p) app.set({ project: withManifest(p, { ...p.manifest, players: readPlayers(action.players) }) });
+      break;
+    }
   }
 }
 
 /** Actions that open a dialog in the main window, which a floating panel's window brings forward. */
-export const ASKS_IN_MAIN_WINDOW: ReadonlySet<PanelAction['type']> = new Set(['generate', 'save-layout', 'delete-type', 'library-add', 'library-remove']);
+export const ASKS_IN_MAIN_WINDOW: ReadonlySet<PanelAction['type']> = new Set(['generate', 'save-layout', 'delete-type', 'library-add', 'library-remove', 'import-assets', 'import-csv', 'delete-thing', 'add-kind']);
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} bytes`;

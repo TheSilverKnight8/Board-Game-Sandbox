@@ -7,12 +7,18 @@ import { indexOf, type BoardDoc } from './board/model';
 import { applyOp, layoutTypes, OpError, type BoardOp } from './board/ops';
 import type { GridSpec } from './board/generate';
 import { editor } from './editorState';
+import { showPanel } from './layout';
 import { joinPath, platform } from './platform';
 import { bytesEqual, textToBytes } from './platform/bytes';
 import { MANIFEST_FILE, serializeManifest } from './project/format';
 import { idKind } from './project/ids';
 import type { Project } from './project/project';
 import { app, errorText, log, type Selection } from './store';
+import { usesOf } from './board/refs';
+import { parseCsv } from './things/csv';
+import { thingKind } from './things/view';
+import { ASSET_EXTENSIONS } from './things/model';
+import { baseName } from './platform';
 
 /**
  * Board edits, undo and redo, and the library, for the store. Every edit goes through
@@ -35,14 +41,21 @@ function filesFor(p: Project, doc: BoardDoc): Map<string, Uint8Array> {
   return files;
 }
 
-export function selectionFor(ids: string[]): Selection {
+export function selectionFor(ids: string[], doc: BoardDoc | null = app.get().board): Selection {
   if (ids.length === 0) return null;
   if (ids.length === 1) {
     const kind = idKind(ids[0]);
     if (kind === 'node_type' || kind === 'channel_type') return { kind: 'type', id: ids[0] };
     if (kind === 'layout') return { kind: 'layout', id: ids[0] };
+    if (doc && thingKind(doc, ids[0])) return { kind: 'thing', id: ids[0] };
   }
   return { kind: 'board', ids };
+}
+
+/** What an edit selects afterwards: elements of a face for the component editor's edits, else by ID. */
+function selectAfter(op: BoardOp, ids: string[], doc: BoardDoc): Selection {
+  if ('template' in op && 'face' in op && typeof op.face === 'string') return ids.length ? { kind: 'elements', template: op.template as string, face: op.face, ids } : null;
+  return selectionFor(ids, doc);
 }
 
 /** Drops what no longer exists from a selection. */
@@ -55,6 +68,13 @@ function prune(sel: Selection, doc: BoardDoc): Selection {
   }
   if (sel?.kind === 'type' && !index.nodeTypes.has(sel.id) && !index.channelTypes.has(sel.id)) return null;
   if (sel?.kind === 'layout' && !doc.layouts.some((l) => l.id === sel.id)) return null;
+  if (sel?.kind === 'thing' && !thingKind(doc, sel.id)) return null;
+  if (sel?.kind === 'elements') {
+    const face = index.templates.get(sel.template)?.faces.find((f) => f.name === sel.face);
+    const ids = sel.ids.filter((id) => face?.elements.some((e) => e.id === id));
+    if (ids.length === sel.ids.length) return sel;
+    return ids.length ? { ...sel, ids } : null;
+  }
   return sel;
 }
 
@@ -71,7 +91,7 @@ export function edit(op: BoardOp): boolean {
     return false;
   }
   if (r.doc === s.board) {
-    if (r.select) app.set({ selection: selectionFor(r.select) });
+    if (r.select) app.set({ selection: selectAfter(op, r.select, r.doc) });
     if (r.message) log(r.tone ?? 'info', r.message);
     return true;
   }
@@ -79,7 +99,8 @@ export function edit(op: BoardOp): boolean {
     board: r.doc,
     project: { ...s.project, files: filesFor(s.project, r.doc) },
     history: { past: [...s.history.past, s.board].slice(-HISTORY_LIMIT), future: [] },
-    selection: r.select ? selectionFor(r.select) : prune(s.selection, r.doc),
+    selection: r.select ? selectAfter(op, r.select, r.doc) : prune(s.selection, r.doc),
+    designer: settleDesigner(s.designer, r.doc, op),
   });
   if (r.message) log(r.tone ?? 'ok', r.message);
   return true;
@@ -97,7 +118,56 @@ function travel(back: boolean) {
     project: { ...s.project, files: filesFor(s.project, doc) },
     history: back ? { past: rest, future: [...s.history.future, s.board] } : { past: [...s.history.past, s.board], future: rest },
     selection: prune(s.selection, doc),
+    designer: settleDesigner(s.designer, doc),
   });
+}
+
+/**
+ * Keeps the component editor on something that exists: a renamed template or face is
+ * followed, and one that went gives way to the first there is.
+ */
+function settleDesigner(d: AppStateDesigner, doc: BoardDoc, op?: BoardOp): AppStateDesigner {
+  let { template, face, preview } = d;
+  if (op?.op === 'rename' && op.from === template) template = op.to;
+  if (op?.op === 'rename' && op.from === preview) preview = op.to;
+  if (op?.op === 'set-face' && op.template === template && op.face === face && op.name?.trim()) face = op.name.trim();
+  if (op?.op === 'add-template' || op?.op === 'duplicate-template') {
+    const added = doc.templates.find((t) => !app.get().board?.templates.some((x) => x.id === t.id));
+    if (added) template = added.id;
+  }
+  const t = doc.templates.find((x) => x.id === template) ?? (template ? null : doc.templates[0]) ?? null;
+  const tt = t ?? doc.templates[0] ?? null;
+  template = tt?.id ?? null;
+  if (op?.op === 'add-face' && op.template === template && tt) face = tt.faces[tt.faces.length - 1].name;
+  if (!tt?.faces.some((f) => f.name === face)) face = tt?.faces[0]?.name ?? null;
+  if (preview && !tt?.components.some((c) => c.id === preview)) preview = tt?.components[0]?.id ?? null;
+  if (template === d.template && face === d.face && preview === d.preview) return d;
+  return { template, face, preview };
+}
+
+type AppStateDesigner = ReturnType<typeof app.get>['designer'];
+
+/** Opens a template in the component editor or the data table. */
+export function openTemplate(id: string, panel: 'designer' | 'table') {
+  const s = app.get();
+  const t = s.board?.templates.find((x) => x.id === id);
+  if (!t) return;
+  const face = s.designer.template === id && t.faces.some((f) => f.name === s.designer.face) ? s.designer.face : t.faces[0].name;
+  const preview = s.designer.template === id ? s.designer.preview : (t.components[0]?.id ?? null);
+  app.set({ designer: { template: id, face, preview } });
+  showPanel(panel, panel === 'designer' ? 380 : 300);
+}
+
+export function setDesigner(patch: { template?: string | null; face?: string | null; preview?: string | null }) {
+  const s = app.get();
+  if (!s.board) return;
+  const next = { ...s.designer, ...patch };
+  if (patch.template !== undefined && patch.template !== s.designer.template) {
+    const t = s.board.templates.find((x) => x.id === patch.template);
+    next.face = patch.face ?? t?.faces[0]?.name ?? null;
+    next.preview = patch.preview ?? t?.components[0]?.id ?? null;
+  }
+  app.set({ designer: settleDesigner(next, s.board) });
 }
 
 export const undo = () => travel(true);
@@ -106,14 +176,14 @@ export const redo = () => travel(false);
 /** Reads the board of a project that has just opened, and reports files that could not be read. */
 export function loadBoard(project: Project) {
   const { doc, broken, warnings } = readBoard(project.files);
-  app.set({ board: doc, boardBroken: broken, history: { past: [], future: [] } });
+  app.set({ board: doc, boardBroken: broken, history: { past: [], future: [] }, designer: settleDesigner({ template: null, face: null, preview: null }, doc) });
   for (const b of broken) log('warn', `${b.path} could not be read and is left as it is: ${b.problem}`);
   for (const w of warnings) log('warn', w);
   editor.set((e) => ({ placing: null, tool: 'select', fitRequest: e.fitRequest + 1 }));
 }
 
 export function clearBoard() {
-  app.set({ board: null, boardBroken: [], history: { past: [], future: [] } });
+  app.set({ board: null, boardBroken: [], history: { past: [], future: [] }, designer: { template: null, face: null, preview: null } });
   editor.set({ placing: null, tool: 'select' });
 }
 
@@ -160,6 +230,72 @@ export async function deleteType(id: string) {
     if (!ok) return;
   }
   edit({ op: 'delete-type', id });
+}
+
+/** Imports image, font and sound files into assets/ (SPEC: Assets). */
+export async function importAssets() {
+  const s = app.get();
+  if (!s.project || !s.board) return;
+  const exts = [...ASSET_EXTENSIONS.image, ...ASSET_EXTENSIONS.font, ...ASSET_EXTENSIONS.sound];
+  const paths = await platform.pickFiles('Import assets', [{ name: 'Images, fonts and sounds', extensions: exts }]);
+  if (!paths.length) return;
+  try {
+    const files = await Promise.all(paths.map(async (path) => ({ name: baseName(path), data: await platform.readFile(path) })));
+    edit({ op: 'import-assets', files });
+  } catch (e) {
+    log('error', `Could not import: ${errorText(e)}`);
+  }
+}
+
+/** Imports a CSV file into a template's data table (SPEC: data tables support CSV import). */
+export async function importCsv(template: string) {
+  const [path] = await platform.pickFiles('Import a CSV file', [{ name: 'CSV', extensions: ['csv', 'txt', 'tsv'] }], false);
+  if (!path) return;
+  try {
+    const rows = parseCsv(new TextDecoder().decode(await platform.readFile(path)));
+    edit({ op: 'import-table', template, rows });
+  } catch (e) {
+    log('error', `Could not import ${baseName(path)}: ${errorText(e)}`);
+  }
+}
+
+/** Deletes a kind, template, component, resource or asset, asking first when something uses it. */
+export async function deleteThing(id: string) {
+  const s = app.get();
+  if (!s.board) return;
+  const what = thingKind(s.board, id);
+  if (!what) return;
+  const index = indexOf(s.board);
+  let message: string | null = null;
+  if (what === 'template') {
+    const t = index.templates.get(id)!;
+    const placed = t.components.reduce((n, c) => n + usesOf(s.board!, c.id), usesOf(s.board, id));
+    if (t.components.length || placed) message = `Its ${t.components.length} ${t.components.length === 1 ? 'component goes' : 'components go'} with it${placed ? `, and ${placed} ${placed === 1 ? 'place that uses them is' : 'places that use them are'} cleared` : ''}.`;
+  } else if (what !== 'kind') {
+    const uses = usesOf(s.board, id);
+    if (uses) message = `${uses} ${uses === 1 ? 'place uses' : 'places use'} it. ${what === 'asset' ? 'They will show no art.' : 'They will be cleared.'}`;
+  }
+  if (message) {
+    const name = what === 'component' ? index.components.get(id)!.component.name : what === 'template' ? index.templates.get(id)!.name : what === 'resource' ? index.resources.get(id)!.name : id;
+    const ok = await choose(
+      `Delete “${name || id}”?`,
+      message,
+      [
+        { label: 'Cancel', value: false, variant: 'ghost' },
+        { label: 'Delete', value: true, variant: 'danger' },
+      ],
+      false,
+    );
+    if (!ok) return;
+  }
+  const op: BoardOp =
+    what === 'kind' ? { op: 'delete-kind', id } : what === 'template' ? { op: 'delete-template', id } : what === 'component' ? { op: 'delete-components', ids: [id] } : what === 'resource' ? { op: 'delete-resource', id } : { op: 'delete-asset', id };
+  edit(op);
+}
+
+export async function addKind() {
+  const name = await promptText('A kind of your own', 'Kind name', 'Ship', 'Add');
+  if (name && name.trim()) edit({ op: 'add-kind', name });
 }
 
 // ---------------------------------------------------------------------------------
