@@ -8,7 +8,7 @@ Macro to micro, with a test checkpoint at the end of each stage. Each stage star
 
 1. **Foundation:** the workspace (the board canvas behind docked windows that can float: project tree, properties, console and log); the project format (manifest, folders, JSON, CSV and script files, stable IDs that update on rename); new, open, save, pack and unpack; the Mac app, its updates and its releases; tests and workflows. **(built)**
 2. **Board:** zones, cells of any polygon, nodes on centers, edges and vertices, channels, node and channel types with fixed properties, hex and square generators, snapping, saved cell layouts and path presets, the physical and logical layouts kept apart. **(built)**
-3. **Things:** the one base object, faces, visibility and ownership, resources as counts on nodes, the component editor with templates, data tables with CSV import, assets by ID, placeholder art.
+3. **Things:** the one base object, faces, visibility and ownership, resources as counts on nodes, the component editor with templates, data tables with CSV import, assets by ID, placeholder art. **(being built)**
 4. **Time and playtest:** nestable stages, actor modes, stage ends, the event system with response windows, the history log, game end and victory checks; playtest mode (every seat hotseat with pass-the-device and per-player views, inspect, step through the log, set the seed, force a draw or roll). Rules here are properties only.
 5. **The language:** parser, type checker and interpreter; `on`, `before` and `after` rules; dot paths and the query syntax; ask-the-player pauses, loop cap, seeded randomness; the text editor with live errors and autocomplete; scripts on types. The keyword list comes to Caleb for approval.
 6. **Block view:** a block for every construct, toggled with text, converting both ways.
@@ -170,7 +170,10 @@ Files are written the same way every time (fixed key order, short number lists o
 - **Snapping to corners and edges** as well as the grid.
 - The **Could not be read** group in the tree.
 
-### Stage 2 checkpoint (Caleb's findings, fixed in 0.2.1)
+### Stage 2 checkpoint (Caleb's findings; held for Stage 3's release)
+
+Caleb: "Hold for Stage 3". The fixes were not released on their own; they ship with Stage 3.
+
 
 | Finding | Fix |
 | --- | --- |
@@ -180,10 +183,42 @@ Files are written the same way every time (fixed key order, short number lists o
 
 Still as before: cell outlines are drawn through every corner and edge node, and the three kinds of node look alike. Diagonal neighbour channels pass over the corner node they cross, and **Connect touching cells** joins centres directly, over a shared edge node. Each is left as it is until Caleb says otherwise.
 
+## Stage 3: Things
+
+### Caleb's answers (Stage 3)
+
+| Question | Answer |
+| --- | --- |
+| Thing kinds | Built-in kinds plus your own: card, piece, token, die and tile, with fitting editor defaults, and kinds Caleb names that work the same way. |
+| Zone art | Zones can show art: an image or a designed component (a player mat, say) as the zone's board, at its physical size. Things on its nodes sit on top. |
+| Starting setup | In the editor, in Stage 3: things and their copies are placed on nodes as the starting position. Rules can change it later. |
+| How a node holds things | The node type sets it: stack, bag, hand or spread. |
+| Player areas | Draw once, copy per seat: the game has a player count range; the editor shows a copy of a per-seat zone for each seat, and each copy's things belong to that seat. (This answers the per-seat question that was listed for Stage 4.) |
+| Allow and block | Node and channel types can name kinds, specific components and tags. |
+| Resources | Optional limits: a resource has a name, colour and icon; a node can set a lowest and highest count for it, or leave it open. |
+| Release of the Stage 2 fixes | Hold for Stage 3. |
+| Split | One stage (3a and 3b were offered). |
+
+### The plan (approved: "One stage")
+
+1. **Components and templates.** A template sets the kind, the physical size, the faces and the fields. Each component is a row in its template's table, with its own ID (`card.ocean_city`), name, tags, number of copies and field values. Built-in kinds come with defaults (a card has a front and a back; a die has six faces numbered 1 to 6); Caleb's own kinds work the same way. Faces are named, one shows at a time, and each can have its own art and data. Each component has a default visibility (owner, everyone or no one); a face-down card shows its back.
+2. **Component editor:** a visual designer for each face of a template. Text, images and shapes, placed at real size in cm or in. Text and images can be fixed or filled from a field. Standard card sizes as presets, plus a custom size *(builder's choice)*.
+3. **Data tables:** one row per component and one column per field; rows added and removed; CSV import. Saved as CSV in `tables/`.
+4. **Assets:** PNG, JPG, SVG and font files imported into `assets/`, each with an ID. Templates refer to art by asset ID. Sound files are allowed but not used yet.
+5. **Placeholder art:** a face with no art shows a coloured shape with the component's name.
+6. **Resources:** name, ID, colour and icon. Nodes hold starting counts, with an optional lowest and highest count per node.
+7. **Node and channel types:** a node type's holding style (stack, bag, hand or spread); allow and block lists of kinds, components and tags.
+8. **Players:** a lowest and highest player count; seat names and colours, so pieces can show their player's colour *(builder's choice)*. A per-seat zone is drawn once and the editor shows a copy for each seat; each copy can be moved and turned on its own, changes to the original apply to every copy, and the things in a copy belong to that seat.
+9. **Starting setup in the editor:** drag components onto nodes, set copies and starting resource counts; nodes show their things in their holding style. Saved per zone as `boards/<zone>.start.json`, apart from the logical and physical layouts.
+10. **Zone art:** an image or a designed component, shown at physical size behind the zone's cells.
+11. **Format version 3**, with older projects brought forward. Then tests, docs, version 0.3.0, and ask before merging.
+
+**Not in Stage 3:** CSV export, print export, sounds on events, and rule behaviour beyond fixed properties.
+
 ## Questions for Caleb
 
 - **Before Stage 5:** does "keep reference games out" cover short single-rule test scripts (like the Catan robber example already in `SPEC.md`), or only full recreations?
-- **Before Stage 4:** player areas repeated for each seat: is a player area drawn once and copied per player when a game starts, or drawn once per seat on the table?
+- **Left as they are until Caleb says otherwise (from the Stage 2 checkpoint):** whether diagonal channels should run through the corner nodes they cross, and Connect touching cells through shared edge nodes; and clearer drawing (lighter cell outlines, a different shape for each kind of node).
 
 ## Testing (Stage 1)
 
