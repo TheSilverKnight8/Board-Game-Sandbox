@@ -1,5 +1,5 @@
 import { bytesToText, textToBytes } from '../platform/bytes';
-import { channelTypeJson, nodeTypeJson, readSavedLayout, savedLayoutJson } from './files';
+import { channelTypeJson, nodeTypeJson, readChannelType, readNodeType, readSavedLayout, savedLayoutJson } from './files';
 import { formatJson } from './json';
 import type { ChannelType, NodeType, SavedLayout } from './model';
 
@@ -53,17 +53,14 @@ export function libraryChannelTypeBytes(type: ChannelType): Uint8Array {
 
 function readType(v: unknown): NodeType | ChannelType | null {
   if (!v || typeof v !== 'object') return null;
-  const o = v as Record<string, unknown>;
-  if (typeof o.id !== 'string' || typeof o.name !== 'string' || typeof o.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(o.color)) return null;
-  if (o.id.startsWith('node_type.')) return { id: o.id, name: o.name, color: o.color.toLowerCase() };
-  if (o.id.startsWith('channel_type.'))
-    return {
-      id: o.id,
-      name: o.name,
-      color: o.color.toLowerCase(),
-      direction: o.direction === 'one_way' ? 'one_way' : 'two_way',
-      angle: o.angle === 'orthogonal' || o.angle === 'diagonal' ? o.angle : 'any',
-    };
+  const id = (v as Record<string, unknown>).id;
+  const text = JSON.stringify(v);
+  try {
+    if (typeof id === 'string' && id.startsWith('node_type.')) return readNodeType(text);
+    if (typeof id === 'string' && id.startsWith('channel_type.')) return readChannelType(text);
+  } catch {
+    // A type that cannot be read is left out.
+  }
   return null;
 }
 

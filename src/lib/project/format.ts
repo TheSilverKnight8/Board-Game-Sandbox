@@ -1,4 +1,5 @@
 import { UNITS, defaultSnap, type Unit } from '../board/units';
+import { MAX_SEATS, defaultPlayers, defaultSeat, type Players } from '../things/model';
 
 /**
  * The project folder (SPEC: Project files and assets): a manifest file, then a folder
@@ -13,7 +14,7 @@ export const PROJECT_FORMAT = 'board-game-design-sandbox';
  * this and teaching `upgradeManifest` to bring older projects forward. Never break an
  * older project.
  */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 export const MANIFEST_FILE = 'manifest.json';
 
@@ -32,7 +33,7 @@ export interface FolderSpec {
 
 export const FOLDERS: readonly FolderSpec[] = [
   { key: 'boards', folder: 'boards', label: 'Boards', holds: 'Boards: zones, cells, nodes and channels (data files)', stage: 2 },
-  { key: 'types', folder: 'types', label: 'Types', holds: 'Node and channel types (data files)', stage: 2 },
+  { key: 'types', folder: 'types', label: 'Types', holds: 'Node and channel types, kinds and resources (data files)', stage: 2 },
   { key: 'templates', folder: 'templates', label: 'Templates', holds: 'Component templates (data files)', stage: 3 },
   { key: 'rules', folder: 'rules', label: 'Rules', holds: 'Rules (script files)', stage: 5 },
   { key: 'tables', folder: 'tables', label: 'Data tables', holds: 'Data tables (CSV)', stage: 3 },
@@ -48,17 +49,20 @@ export interface Manifest {
   unit: Unit;
   /** The board editor's snapping step, in millimetres (version 2). */
   snap: number;
+  /** The player count and the seats (version 3). */
+  players: Players;
 }
 
 export class ProjectError extends Error {}
 
 export function newManifest(name: string, unit: Unit = 'cm'): Manifest {
-  return { format: PROJECT_FORMAT, version: FORMAT_VERSION, name: name.trim() || 'Untitled game', unit, snap: defaultSnap(unit) };
+  return { format: PROJECT_FORMAT, version: FORMAT_VERSION, name: name.trim() || 'Untitled game', unit, snap: defaultSnap(unit), players: defaultPlayers() };
 }
 
 /** The manifest as saved: fixed key order and a final newline, so git diffs stay small. */
 export function serializeManifest(m: Manifest): string {
-  return JSON.stringify({ format: m.format, version: m.version, name: m.name, unit: m.unit, snap: Math.round(m.snap * 1000) / 1000 }, null, 2) + '\n';
+  const players = { min: m.players.min, max: m.players.max, seats: m.players.seats.map((s) => ({ name: s.name, color: s.color })) };
+  return JSON.stringify({ format: m.format, version: m.version, name: m.name, unit: m.unit, snap: Math.round(m.snap * 1000) / 1000, players }, null, 2) + '\n';
 }
 
 /** Reads a manifest, defensively. Older versions are brought forward; newer ones are refused. */
@@ -83,12 +87,35 @@ export function parseManifest(text: string): Manifest {
  * Brings a manifest of any older version up to FORMAT_VERSION.
  * Version 1 (Stage 1): format, version, name.
  * Version 2 (Stage 2): adds the unit (centimetres for older projects) and the snapping step.
+ * Version 3 (Stage 3): adds the players: the lowest and highest count, and each seat's
+ * name and colour (2 to 4 players for older projects).
  */
 function upgradeManifest(obj: Record<string, unknown>, version: number): Manifest {
   const name = typeof obj.name === 'string' && obj.name.trim() !== '' ? obj.name : 'Untitled game';
   const unit: Unit = version >= 2 && UNITS.includes(obj.unit as Unit) ? (obj.unit as Unit) : 'cm';
   const snap = version >= 2 && typeof obj.snap === 'number' && Number.isFinite(obj.snap) && obj.snap > 0 ? obj.snap : defaultSnap(unit);
-  return { format: PROJECT_FORMAT, version: FORMAT_VERSION, name, unit, snap };
+  const players = version >= 3 ? readPlayers(obj.players) : defaultPlayers();
+  return { format: PROJECT_FORMAT, version: FORMAT_VERSION, name, unit, snap, players };
+}
+
+/** The players as saved, made sound: whole counts from 1 to MAX_SEATS, lowest not above highest, one seat per player. */
+export function readPlayers(v: unknown): Players {
+  const d = defaultPlayers();
+  if (!v || typeof v !== 'object') return d;
+  const o = v as Record<string, unknown>;
+  const count = (x: unknown, fallback: number) => (typeof x === 'number' && Number.isInteger(x) ? Math.min(MAX_SEATS, Math.max(1, x)) : fallback);
+  const max = count(o.max, d.max);
+  const min = Math.min(max, count(o.min, Math.min(d.min, max)));
+  const given = Array.isArray(o.seats) ? o.seats : [];
+  const seats = Array.from({ length: max }, (_, i) => {
+    const s = given[i] as Record<string, unknown> | undefined;
+    const fallback = defaultSeat(i);
+    return {
+      name: s && typeof s.name === 'string' && s.name.trim() ? s.name : fallback.name,
+      color: s && typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color.toLowerCase() : fallback.color,
+    };
+  });
+  return { min, max, seats };
 }
 
 /** Which of the project's folders a file is in, if any. */

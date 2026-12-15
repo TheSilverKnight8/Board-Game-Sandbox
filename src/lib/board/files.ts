@@ -1,5 +1,38 @@
-import { bytesToText, textToBytes } from '../platform/bytes';
-import { isValidId, idKind } from '../project/ids';
+import { bytesEqual, bytesToText, textToBytes } from '../platform/bytes';
+import { idKind } from '../project/ids';
+import {
+  ASSET_INDEX,
+  KIND_FILE,
+  RESOURCE_FILE,
+  START_FILE,
+  TABLE_FILE,
+  TEMPLATE_FILE,
+  assetIndexJson,
+  assetPath,
+  isAssetFile,
+  kindFile,
+  kindJson,
+  limitsJson,
+  readAssets,
+  readKind,
+  readLimits,
+  readResource,
+  readRules,
+  readStart,
+  readTable,
+  readTemplate,
+  resourceFile,
+  resourceJson,
+  rulesJson,
+  startFile,
+  startJson,
+  tableCsv,
+  tableFile,
+  templateFile,
+  templateJson,
+} from '../things/files';
+import { HOLDINGS, RESERVED_KIND_NAMES, componentKind, isBuiltinKind, rulesEmpty, type Holding, type SeatCopy, type Template } from '../things/model';
+import { Bad, arr, color, id, num, obj, optId, parse, point, str } from './read';
 import { round3, type Pt } from './geometry';
 import { formatJson } from './json';
 import {
@@ -30,8 +63,10 @@ import {
  *                              whether each channel is drawn
  *
  * Types are one file each in types/node and types/channel; saved layouts are in
- * boards/saved. File names come from IDs. A file that cannot be read is left exactly as
- * it is, reported, and kept out of the editor, so nothing is lost.
+ * boards/saved. Since Stage 3 the things are written here too (`../things/files.ts`), and
+ * each zone may have a third file, boards/<zone>.start.json, with what its nodes hold when
+ * the game starts. File names come from IDs. A file that cannot be read is left exactly
+ * as it is, reported, and kept out of the editor, so nothing is lost.
  */
 
 export interface BrokenFile {
@@ -51,9 +86,20 @@ const LAYOUT_FILE = /^boards\/([^/]+)\.layout\.json$/;
 const SAVED_FILE = /^boards\/saved\/([^/]+)\.json$/;
 const TYPE_FILE = /^types\/(node|channel)\/([^/]+)\.json$/;
 
-/** Whether the board owns a path: rewriting the board may write or delete it. */
+/**
+ * Whether the board owns a path: rewriting the board may write or delete it. A table
+ * (tables/<name>.csv) is owned only while its template is, so other CSV files there
+ * are left alone.
+ */
 export function isBoardPath(path: string): boolean {
-  return ZONE_FILE.test(path) || SAVED_FILE.test(path) || TYPE_FILE.test(path);
+  return ZONE_FILE.test(path) || SAVED_FILE.test(path) || TYPE_FILE.test(path) || KIND_FILE.test(path) || RESOURCE_FILE.test(path) || TEMPLATE_FILE.test(path) || path === ASSET_INDEX || isAssetFile(path);
+}
+
+function ownsTable(path: string, files: ReadonlyMap<string, unknown>, wanted: ReadonlyMap<string, unknown>): boolean {
+  const m = TABLE_FILE.exec(path);
+  if (!m) return false;
+  const def = `templates/${m[1]}.json`;
+  return files.has(def) || wanted.has(def);
 }
 
 const nameOf = (id: string) => id.slice(id.indexOf('.') + 1);
@@ -72,12 +118,18 @@ export function savedLayoutFile(id: string): string {
 
 /** The ID a board file's name stands for: boards/coast.json is zone.coast. */
 function reservedId(path: string): string | null {
-  let m = LAYOUT_FILE.exec(path) ?? ZONE_FILE.exec(path);
+  let m = START_FILE.exec(path) ?? LAYOUT_FILE.exec(path) ?? ZONE_FILE.exec(path);
   if (m) return `zone.${m[1]}`;
   m = SAVED_FILE.exec(path);
   if (m) return `layout.${m[1]}`;
   m = TYPE_FILE.exec(path);
   if (m) return `${m[1]}_type.${m[2]}`;
+  m = KIND_FILE.exec(path);
+  if (m) return `kind.${m[1]}`;
+  m = RESOURCE_FILE.exec(path);
+  if (m) return `resource.${m[1]}`;
+  m = TEMPLATE_FILE.exec(path) ?? TABLE_FILE.exec(path);
+  if (m) return `template.${m[1]}`;
   return null;
 }
 
@@ -92,12 +144,15 @@ function anchorJson(a: Anchor) {
   return { at: a.at, cell: a.cell, index: a.index };
 }
 
+// Stage 3's additions are written only when they are set, so files from Stage 2 stay as they were.
+
 export function zoneLogicalJson(zone: Zone) {
   return {
     id: zone.id,
     name: zone.name,
+    per_seat: zone.perSeat ? true : undefined,
     cells: zone.cells.map((c) => c.id),
-    nodes: zone.nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, cells: nodeCells(zone, n) })),
+    nodes: zone.nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, cells: nodeCells(zone, n), limits: Object.keys(n.limits).length ? limitsJson(n.limits) : undefined })),
     channels: zone.channels.map((c) => ({ id: c.id, type: c.type, from: c.from, to: c.to })),
   };
 }
@@ -107,6 +162,8 @@ export function zoneLayoutJson(zone: Zone) {
   return {
     zone: zone.id,
     rect: [round3(r.x), round3(r.y), round3(r.w), round3(r.h)],
+    art: zone.art ?? undefined,
+    seat_copies: zone.seatCopies.length ? zone.seatCopies.map((c) => [round3(c.x), round3(c.y), round3(c.degrees)]) : undefined,
     cells: zone.cells.map((c) => ({ id: c.id, points: c.points.map(pt), fill: c.fill })),
     nodes: zone.nodes.map((n) => ({ id: n.id, ...anchorJson(n.anchor) })),
     channels: zone.channels.map((c) => ({ id: c.id, shown: c.shown })),
@@ -114,11 +171,26 @@ export function zoneLayoutJson(zone: Zone) {
 }
 
 export function nodeTypeJson(t: NodeType) {
-  return { id: t.id, name: t.name, color: t.color };
+  return {
+    id: t.id,
+    name: t.name,
+    color: t.color,
+    holds: t.holds === 'stack' ? undefined : t.holds,
+    allow: rulesEmpty(t.allow) ? undefined : rulesJson(t.allow),
+    block: rulesEmpty(t.block) ? undefined : rulesJson(t.block),
+  };
 }
 
 export function channelTypeJson(t: ChannelType) {
-  return { id: t.id, name: t.name, color: t.color, direction: t.direction, angle: t.angle };
+  return {
+    id: t.id,
+    name: t.name,
+    color: t.color,
+    direction: t.direction,
+    angle: t.angle,
+    allow: rulesEmpty(t.allow) ? undefined : rulesJson(t.allow),
+    block: rulesEmpty(t.block) ? undefined : rulesJson(t.block),
+  };
 }
 
 export function savedLayoutJson(l: SavedLayout) {
@@ -131,17 +203,27 @@ export function savedLayoutJson(l: SavedLayout) {
   };
 }
 
-/** Every board file for a board, by path. */
-export function boardFiles(doc: BoardDoc): Map<string, string> {
-  const out = new Map<string, string>();
+/** Every file the board and its things are kept in, by path: text, or the bytes of an asset. */
+export function boardFiles(doc: BoardDoc): Map<string, string | Uint8Array> {
+  const out = new Map<string, string | Uint8Array>();
   for (const zone of doc.zones) {
     const f = zoneFiles(zone.id);
     out.set(f.logical, formatJson(zoneLogicalJson(zone)));
     out.set(f.layout, formatJson(zoneLayoutJson(zone)));
+    const start = startJson(zone);
+    if (start) out.set(startFile(zone.id), formatJson(start));
   }
   for (const t of doc.nodeTypes) out.set(typeFile(t.id), formatJson(nodeTypeJson(t)));
   for (const t of doc.channelTypes) out.set(typeFile(t.id), formatJson(channelTypeJson(t)));
   for (const l of doc.layouts) out.set(savedLayoutFile(l.id), formatJson(savedLayoutJson(l)));
+  for (const k of doc.kinds) out.set(kindFile(k.id), formatJson(kindJson(k)));
+  for (const r of doc.resources) out.set(resourceFile(r.id), formatJson(resourceJson(r)));
+  for (const t of doc.templates) {
+    out.set(templateFile(t.id), formatJson(templateJson(t)));
+    out.set(tableFile(t.id), tableCsv(t));
+  }
+  if (doc.assets.length) out.set(ASSET_INDEX, formatJson(assetIndexJson(doc.assets)));
+  for (const a of doc.assets) out.set(assetPath(a), a.data);
   return out;
 }
 
@@ -154,65 +236,25 @@ export function writeBoard(files: ReadonlyMap<string, Uint8Array>, doc: BoardDoc
   const wanted = boardFiles(doc);
   const out = new Map<string, Uint8Array>();
   for (const [path, data] of files) {
-    if (isBoardPath(path) && !keep.has(path) && !wanted.has(path)) continue;
+    if ((isBoardPath(path) || ownsTable(path, files, wanted)) && !keep.has(path) && !wanted.has(path)) continue;
     out.set(path, data);
   }
-  for (const [path, text] of wanted) {
+  for (const [path, content] of wanted) {
     if (keep.has(path)) continue;
     const old = files.get(path);
-    if (old && bytesToText(old) === text) continue;
-    out.set(path, textToBytes(text));
+    if (typeof content === 'string') {
+      if (old && bytesToText(old) === content) continue;
+      out.set(path, textToBytes(content));
+    } else {
+      if (old && (old === content || bytesEqual(old, content))) continue;
+      out.set(path, content);
+    }
   }
   return out;
 }
 
 // ---------------------------------------------------------------------------------
 // Reading
-
-class Bad extends Error {}
-
-function obj(v: unknown, what: string): Record<string, unknown> {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Bad(`${what} is not an object.`);
-  return v as Record<string, unknown>;
-}
-function arr(v: unknown, what: string): unknown[] {
-  if (!Array.isArray(v)) throw new Bad(`${what} is not a list.`);
-  return v;
-}
-function str(v: unknown, what: string): string {
-  if (typeof v !== 'string') throw new Bad(`${what} is not text.`);
-  return v;
-}
-function num(v: unknown, what: string): number {
-  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Bad(`${what} is not a number.`);
-  return v;
-}
-function id(v: unknown, kind: string | string[], what: string): string {
-  const s = str(v, what);
-  const kinds = Array.isArray(kind) ? kind : [kind];
-  if (!isValidId(s) || !kinds.includes(idKind(s))) throw new Bad(`${what} (${s}) is not a ${kinds.join(' or ')} ID.`);
-  return s;
-}
-function optId(v: unknown, kind: string, what: string): string | null {
-  return v === null || v === undefined ? null : id(v, kind, what);
-}
-function point(v: unknown, what: string): Pt {
-  const a = arr(v, what);
-  if (a.length !== 2) throw new Bad(`${what} is not a point.`);
-  return [num(a[0], what), num(a[1], what)];
-}
-function color(v: unknown, what: string): string {
-  const s = str(v, what);
-  if (!/^#[0-9a-fA-F]{6}$/.test(s)) throw new Bad(`${what} (${s}) is not a colour like #4f8a3c.`);
-  return s.toLowerCase();
-}
-function parse(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Bad('It is not valid JSON.');
-  }
-}
 
 function readAnchor(o: Record<string, unknown>, what: string, cellKey: (v: unknown) => string): Anchor {
   const at = o.at;
@@ -267,7 +309,7 @@ function readZone(logicalText: string, layoutText: string): Zone {
     const nid = id(o.id, 'node', 'A node ID');
     const anchor = anchors.get(nid);
     if (!anchor) throw new Bad(`${nid} has no placement in the layout file.`);
-    return { id: nid, name: str(o.name ?? '', `${nid} name`), type: optId(o.type, 'node_type', `${nid} type`), anchor };
+    return { id: nid, name: str(o.name ?? '', `${nid} name`), type: optId(o.type, 'node_type', `${nid} type`), anchor, limits: readLimits(o.limits, `${nid} limits`), things: [], resources: {} };
   });
 
   const shown = new Map<string, boolean>();
@@ -286,26 +328,34 @@ function readZone(logicalText: string, layoutText: string): Zone {
       shown: shown.get(chid) ?? true,
     };
   });
-  return { id: zoneId, name, rect, cells, nodes, channels };
+  const art = ly.art === null || ly.art === undefined ? null : str(ly.art, 'The zone art');
+  const seatCopies: SeatCopy[] = arr(ly.seat_copies ?? [], 'The seat copies').map((v, i) => {
+    const a = arr(v, `Seat copy ${i + 2}`);
+    if (a.length !== 3) throw new Bad(`Seat copy ${i + 2} is not [x, y, degrees].`);
+    return { x: num(a[0], 'x'), y: num(a[1], 'y'), degrees: num(a[2], 'degrees') };
+  });
+  return { id: zoneId, name, rect, cells, nodes, channels, perSeat: lg.per_seat === true, seatCopies, art };
 }
 
-function readNodeType(text: string): NodeType {
+export function readNodeType(text: string): NodeType {
   const o = obj(parse(text), 'The file');
   const tid = id(o.id, 'node_type', 'The type ID');
-  return { id: tid, name: str(o.name ?? '', 'The name'), color: color(o.color ?? '#8a8f98', 'The colour') };
+  const holds = (o.holds ?? 'stack') as Holding;
+  if (!HOLDINGS.includes(holds)) throw new Bad(`How it holds things (${String(holds)}) is not stack, bag, hand or spread.`);
+  return { id: tid, name: str(o.name ?? '', 'The name'), color: color(o.color ?? '#8a8f98', 'The colour'), holds, allow: readRules(o.allow, 'Allow'), block: readRules(o.block, 'Block') };
 }
 
 const DIRECTIONS: Direction[] = ['two_way', 'one_way'];
 const ANGLES: Angle[] = ['any', 'orthogonal', 'diagonal'];
 
-function readChannelType(text: string): ChannelType {
+export function readChannelType(text: string): ChannelType {
   const o = obj(parse(text), 'The file');
   const tid = id(o.id, 'channel_type', 'The type ID');
   const direction = (o.direction ?? 'two_way') as Direction;
   const angle = (o.angle ?? 'any') as Angle;
   if (!DIRECTIONS.includes(direction)) throw new Bad(`The direction (${String(direction)}) is not two_way or one_way.`);
   if (!ANGLES.includes(angle)) throw new Bad(`The angle (${String(angle)}) is not any, orthogonal or diagonal.`);
-  return { id: tid, name: str(o.name ?? '', 'The name'), color: color(o.color ?? '#002657', 'The colour'), direction, angle };
+  return { id: tid, name: str(o.name ?? '', 'The name'), color: color(o.color ?? '#002657', 'The colour'), direction, angle, allow: readRules(o.allow, 'Allow'), block: readRules(o.block, 'Block') };
 }
 
 export function readSavedLayout(text: string): SavedLayout {
@@ -334,29 +384,46 @@ export function readSavedLayout(text: string): SavedLayout {
   return { id: lid, name: str(o.name ?? '', 'The name'), cells, nodes, channels };
 }
 
-/** Reads the board from a project's files. */
+/** Reads the board and its things from a project's files. */
 export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
   const doc = emptyBoard();
   const broken: BrokenFile[] = [];
   const warnings: string[] = [];
   const text = (path: string) => bytesToText(files.get(path)!);
   const paths = [...files.keys()].sort();
+  const problemOf = (e: unknown) => (e instanceof Bad ? e.message : String(e));
 
   for (const path of paths) {
     const m = ZONE_FILE.exec(path);
-    if (!m || LAYOUT_FILE.test(path)) continue;
+    if (!m || LAYOUT_FILE.test(path) || START_FILE.test(path)) continue;
     const layoutPath = `boards/${m[1]}.layout.json`;
+    const startPath = `boards/${m[1]}.start.json`;
     try {
       if (!files.has(layoutPath)) throw new Bad(`Its layout file (${layoutPath}) is missing.`);
-      doc.zones.push(readZone(text(path), text(layoutPath)));
+      const zone = readZone(text(path), text(layoutPath));
+      if (files.has(startPath)) {
+        let start;
+        try {
+          start = readStart(text(startPath));
+          if (start.zone !== zone.id) throw new Bad(`It is for ${start.zone}, not ${zone.id}.`);
+          const nodeIds = new Set(zone.nodes.map((n) => n.id));
+          for (const nid of start.nodes.keys()) if (!nodeIds.has(nid)) throw new Bad(`It names ${nid}, which is not a node of ${zone.id}.`);
+        } catch (e) {
+          throw new Bad(`Its start file (${startPath}) cannot be read: ${problemOf(e)}`);
+        }
+        zone.nodes = zone.nodes.map((n) => {
+          const s = start.nodes.get(n.id);
+          return s ? { ...n, things: s.things, resources: s.resources } : n;
+        });
+      }
+      doc.zones.push(zone);
     } catch (e) {
-      const problem = e instanceof Bad ? e.message : String(e);
-      broken.push({ path, problem });
-      if (files.has(layoutPath)) broken.push({ path: layoutPath, problem: `Kept with ${path}, which cannot be read.` });
+      broken.push({ path, problem: problemOf(e) });
+      for (const partner of [layoutPath, startPath]) if (files.has(partner)) broken.push({ path: partner, problem: `Kept with ${path}, which cannot be read.` });
     }
   }
   for (const path of paths) {
-    const m = LAYOUT_FILE.exec(path);
+    const m = LAYOUT_FILE.exec(path) ?? START_FILE.exec(path);
     if (m && !files.has(`boards/${m[1]}.json`)) broken.push({ path, problem: `Its zone file (boards/${m[1]}.json) is missing.` });
   }
   for (const path of paths) {
@@ -366,9 +433,57 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
         if (t[1] === 'node') doc.nodeTypes.push(readNodeType(text(path)));
         else doc.channelTypes.push(readChannelType(text(path)));
       } else if (SAVED_FILE.test(path)) doc.layouts.push(readSavedLayout(text(path)));
+      else if (KIND_FILE.test(path)) {
+        const k = readKind(text(path));
+        if (isBuiltinKind(k.id)) throw new Bad(`${k.id} is built in.`);
+        if (RESERVED_KIND_NAMES.has(componentKind(k.id))) throw new Bad(`${componentKind(k.id)} cannot be a kind's name: other IDs start with it.`);
+        doc.kinds.push(k);
+      } else if (RESOURCE_FILE.test(path)) doc.resources.push(readResource(text(path)));
     } catch (e) {
-      broken.push({ path, problem: e instanceof Bad ? e.message : String(e) });
+      broken.push({ path, problem: problemOf(e) });
     }
+  }
+
+  // Templates, each with its table, once the kinds are known.
+  const kindIds = new Set<string>([...doc.kinds.map((k) => k.id)]);
+  for (const path of paths) {
+    const m = TEMPLATE_FILE.exec(path);
+    if (!m) continue;
+    const tablePath = `tables/${m[1]}.csv`;
+    try {
+      const def = readTemplate(text(path));
+      if (!isBuiltinKind(def.kind) && !kindIds.has(def.kind)) throw new Bad(`Its kind, ${def.kind}, is not in the project.`);
+      let components: Template['components'] = [];
+      if (files.has(tablePath)) {
+        try {
+          const t = readTable(text(tablePath), def);
+          components = t.components;
+          warnings.push(...t.warnings);
+        } catch (e) {
+          throw new Bad(`Its table (${tablePath}) cannot be read: ${problemOf(e)}`);
+        }
+      }
+      doc.templates.push({ ...def, components });
+    } catch (e) {
+      broken.push({ path, problem: problemOf(e) });
+      if (files.has(tablePath)) broken.push({ path: tablePath, problem: `Kept with ${path}, which cannot be read.` });
+    }
+  }
+  // A table with no template is not the project's: it is left alone, and its name stays taken.
+  const strayTables = paths.filter((path) => {
+    const m = TABLE_FILE.exec(path);
+    return m && !files.has(`templates/${m[1]}.json`);
+  });
+
+  let missingAssets: string[] = [];
+  try {
+    const a = readAssets(files, files.has(ASSET_INDEX) ? text(ASSET_INDEX) : null);
+    doc.assets = a.assets;
+    missingAssets = a.missing;
+    warnings.push(...a.warnings);
+  } catch (e) {
+    broken.push({ path: ASSET_INDEX, problem: `${problemOf(e)} The asset files are listed again by their names.` });
+    doc.assets = readAssets(files, null).assets;
   }
 
   // Duplicate IDs: the second file that uses one is kept out of the editor.
@@ -383,8 +498,10 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
   for (const z of doc.zones) {
     const path = zoneFiles(z.id).logical;
     const clash = [z.id, ...z.cells.map((c) => c.id), ...z.nodes.map((n) => n.id), ...z.channels.map((c) => c.id)].map((eid) => claim(eid, path)).find(Boolean);
-    if (clash) broken.push({ path, problem: clash }, { path: zoneFiles(z.id).layout, problem: `Kept with ${path}.` });
-    else okZones.push(z);
+    if (clash) {
+      broken.push({ path, problem: clash }, { path: zoneFiles(z.id).layout, problem: `Kept with ${path}.` });
+      if (files.has(startFile(z.id))) broken.push({ path: startFile(z.id), problem: `Kept with ${path}.` });
+    } else okZones.push(z);
   }
   doc.zones = okZones;
   const pick = <T extends { id: string }>(list: T[], file: (id: string) => string) =>
@@ -396,7 +513,23 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
   doc.nodeTypes = pick(doc.nodeTypes, typeFile);
   doc.channelTypes = pick(doc.channelTypes, typeFile);
   doc.layouts = pick(doc.layouts, savedLayoutFile);
-  doc.reserved = [...new Set(broken.map((b) => reservedId(b.path)).filter((x): x is string => !!x))];
+  doc.kinds = pick(doc.kinds, kindFile);
+  doc.resources = pick(doc.resources, resourceFile);
+  doc.templates = doc.templates.filter((t) => {
+    const path = templateFile(t.id);
+    const clash = [t.id, ...t.components.map((c) => c.id)].map((eid) => claim(eid, path)).find(Boolean);
+    if (clash) {
+      broken.push({ path, problem: clash });
+      if (files.has(tableFile(t.id))) broken.push({ path: tableFile(t.id), problem: `Kept with ${path}.` });
+    }
+    return !clash;
+  });
+  doc.assets = doc.assets.filter((a) => {
+    const clash = claim(a.id, ASSET_INDEX);
+    if (clash) warnings.push(clash);
+    return !clash;
+  });
+  doc.reserved = [...new Set([...broken.map((b) => reservedId(b.path)), ...strayTables.map(reservedId), ...missingAssets].filter((x): x is string => !!x))];
 
   // A file whose name does not match its ID is read, and gets the right name when the board is next written.
   const ends = new Set<string>([...doc.zones.map((z) => z.id), ...doc.zones.flatMap((z) => z.nodes.map((n) => n.id))]);
@@ -409,5 +542,34 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
     }
     for (const n of z.nodes) if (n.type && !nodeTypeIds.has(n.type)) warnings.push(`${n.id} has the type ${n.type}, which is not in the project.`);
   }
+  warnings.push(...thingWarnings(doc));
   return { doc, broken, warnings };
+}
+
+/** References from things and the starting setup to what is not in the project. */
+export function thingWarnings(doc: BoardDoc): string[] {
+  const out: string[] = [];
+  const assets = new Set(doc.assets.map((a) => a.id));
+  const resources = new Set(doc.resources.map((r) => r.id));
+  const templates = new Map(doc.templates.map((t) => [t.id, t]));
+  const components = new Map(doc.templates.flatMap((t) => t.components.map((c) => [c.id, t] as const)));
+  for (const t of doc.templates)
+    for (const f of t.faces)
+      for (const e of f.elements) {
+        if (e.type === 'image' && e.asset && !assets.has(e.asset)) out.push(`${t.id}: an image on the ${f.name} face uses ${e.asset}, which is not in the project.`);
+        if (e.type === 'text' && e.font && !assets.has(e.font)) out.push(`${t.id}: text on the ${f.name} face uses the font ${e.font}, which is not in the project.`);
+      }
+  for (const z of doc.zones) {
+    if (z.art && !assets.has(z.art) && !components.has(z.art)) out.push(`${z.id} shows ${z.art}, which is not in the project.`);
+    for (const n of z.nodes) {
+      for (const t of n.things) {
+        const template = 'component' in t ? components.get(t.component) : templates.get(t.template);
+        const what = 'component' in t ? t.component : t.template;
+        if (!template) out.push(`${n.id} starts with ${what}, which is not in the project.`);
+        else if (t.face !== null && !template.faces.some((f) => f.name === t.face)) out.push(`${n.id} starts with ${what} on a face called ${t.face}, which it does not have.`);
+      }
+      for (const r of [...Object.keys(n.resources), ...Object.keys(n.limits)]) if (!resources.has(r)) out.push(`${n.id} counts ${r}, which is not in the project.`);
+    }
+  }
+  return [...new Set(out)];
 }

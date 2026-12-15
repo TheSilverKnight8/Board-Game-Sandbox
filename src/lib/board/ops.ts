@@ -1,9 +1,15 @@
-import { idKind, idProblem, makeId } from '../project/ids';
+import { idKind, idProblem } from '../project/ids';
+import { applyThingOp, THING_OPS, type ThingOp } from '../things/ops';
+import { componentKind, isBuiltinKind, noRules, type Holding, type Rules } from '../things/model';
 import { generateGrid, type GridSpec } from './generate';
 import { add, bounds, centroid, edgeMidpoint, edgesTouch, ptKey, rectCentre, rotate, sub, type Pt, type Rect } from './geometry';
+import { Ids, OpError, nextColour, plural, type OpResult } from './opsBase';
+import { mapIds } from './refs';
+import { RESERVED_KIND_NAMES as RESERVED } from '../things/model';
 import {
-  SWATCHES,
   anchorPos,
+  parseSeatCopyId,
+  seatCopyAt,
   findCell,
   indexOf,
   nodePos,
@@ -28,7 +34,7 @@ import {
  */
 export type BoardOp =
   | { op: 'add-zone'; name: string; rect: Rect }
-  | { op: 'set-zone'; id: string; name?: string; rect?: Rect }
+  | { op: 'set-zone'; id: string; name?: string; rect?: Rect; perSeat?: boolean; art?: string | null }
   | { op: 'move'; ids: string[]; dx: number; dy: number }
   | { op: 'rotate'; ids: string[]; degrees: number }
   | { op: 'delete'; ids: string[] }
@@ -45,56 +51,27 @@ export type BoardOp =
   | { op: 'generate'; zone: string; spec: GridSpec }
   | { op: 'connect-touching'; ids: string[]; type?: string | null }
   | { op: 'add-type'; kind: 'node' | 'channel'; name?: string }
-  | { op: 'set-type'; id: string; name?: string; color?: string; direction?: Direction; angle?: Angle }
+  | { op: 'set-type'; id: string; name?: string; color?: string; direction?: Direction; angle?: Angle; holds?: Holding; allow?: Rules; block?: Rules }
   | { op: 'delete-type'; id: string }
   | { op: 'save-layout'; ids: string[]; name: string }
   | { op: 'set-layout'; id: string; name: string }
   | { op: 'delete-layout'; id: string }
   | { op: 'place-layout'; layout: string; at: Pt; degrees: number }
   | { op: 'import-layout'; layout: SavedLayout; types: (NodeType | ChannelType)[] }
-  | { op: 'import-channel-type'; type: ChannelType };
+  | { op: 'import-channel-type'; type: ChannelType }
+  | ThingOp;
 
-export interface OpResult {
-  doc: BoardDoc;
-  /** What to select afterwards, when the change made or picked something. */
-  select?: string[];
-  /** A line for the console. */
-  message?: string;
-  tone?: 'info' | 'ok' | 'warn';
-}
-
-export class OpError extends Error {}
+export { OpError, type OpResult };
 
 // ---------------------------------------------------------------------------------
 // Helpers
 
-/** Makes numbered IDs such as cell.main_board_12, skipping any in use. */
-class Ids {
-  private taken: Set<string>;
-  private next = new Map<string, number>();
-  constructor(doc: BoardDoc) {
-    this.taken = new Set(indexOf(doc).ids);
-  }
-  numbered(kind: string, base: string): string {
-    const prefix = `${kind}.${base}_`;
-    let n = this.next.get(prefix) ?? 1;
-    while (this.taken.has(prefix + n)) n++;
-    this.next.set(prefix, n + 1);
-    const out = prefix + n;
-    this.taken.add(out);
-    return out;
-  }
-  named(kind: string, name: string): string {
-    const out = makeId(kind, name, this.taken);
-    this.taken.add(out);
-    return out;
-  }
-  has(id: string) {
-    return this.taken.has(id);
-  }
-}
-
 const zoneBase = (zoneId: string) => zoneId.slice(zoneId.indexOf('.') + 1);
+
+/** A new node with nothing on it. */
+const newNode = (id: string, type: string | null, anchor: Anchor, name = ''): BoardNode => ({ id, name, type, anchor, limits: {}, things: [], resources: {} });
+
+const newZone = (id: string, name: string, rect: Rect): Zone => ({ id, name, rect, cells: [], nodes: [], channels: [], perSeat: false, seatCopies: [], art: null });
 
 function withZone(doc: BoardDoc, id: string, f: (z: Zone) => Zone): BoardDoc {
   return { ...doc, zones: doc.zones.map((z) => (z.id === id ? f(z) : z)) };
@@ -164,7 +141,7 @@ function collect(doc: BoardDoc, ids: readonly string[]) {
   return { cells, nodes, channels };
 }
 
-function layoutFrom(doc: BoardDoc, ids: readonly string[], id: string, name: string): SavedLayout {
+function layoutFrom(doc: BoardDoc, ids: readonly string[], id: string, name: string, withThings = false): SavedLayout {
   const { cells, nodes, channels } = collect(doc, ids);
   if (cells.length === 0 && nodes.length === 0) throw new OpError('Select cells or nodes first.');
   const pts: Pt[] = [...cells.flatMap((c) => c.cell.points), ...nodes.filter((n) => n.node.anchor.at === 'free').map((n) => nodePos(n.zone, n.node))];
@@ -179,7 +156,8 @@ function layoutFrom(doc: BoardDoc, ids: readonly string[], id: string, name: str
     nodes: nodes.map((n) => {
       const a = n.node.anchor;
       const anchor: Anchor = a.at === 'free' ? { at: 'free', pos: sub(a.pos, centre) } : { ...a, cell: cellKey.get(a.cell)! };
-      return { key: nodeKey.get(n.node.id)!, name: n.node.name, type: n.node.type, anchor };
+      const things = withThings ? { limits: n.node.limits, things: n.node.things, resources: n.node.resources } : {};
+      return { key: nodeKey.get(n.node.id)!, name: n.node.name, type: n.node.type, anchor, ...things };
     }),
     channels: channels.map((c, i) => ({ key: `h${i + 1}`, type: c.type, from: nodeKey.get(c.from)!, to: nodeKey.get(c.to)!, shown: c.shown })),
   };
@@ -199,7 +177,7 @@ function placeLayout(doc: BoardDoc, layout: SavedLayout, at: Pt, degrees: number
   const nodes: BoardNode[] = layout.nodes.map((n) => {
     const a = n.anchor;
     const anchor: Anchor = a.at === 'free' ? { at: 'free', pos: place(a.pos) } : { ...a, cell: cellId.get(a.cell)! };
-    return { id: nodeId.get(n.key)!, name: n.name, type: n.type && index.nodeTypes.has(n.type) ? n.type : null, anchor };
+    return { ...newNode(nodeId.get(n.key)!, n.type && index.nodeTypes.has(n.type) ? n.type : null, anchor, n.name), limits: n.limits ?? {}, things: n.things ?? [], resources: n.resources ?? {} };
   });
   const channels: Channel[] = layout.channels
     .filter((c) => nodeId.has(c.from) && nodeId.has(c.to))
@@ -233,15 +211,6 @@ function reanchor(zone: Zone, gone: Set<string>): BoardNode[] {
   return out;
 }
 
-function nextColour(used: readonly { color: string }[]): string {
-  const taken = new Set(used.map((t) => t.color));
-  return SWATCHES.find((c) => !taken.has(c)) ?? SWATCHES[used.length % SWATCHES.length];
-}
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
 // ---------------------------------------------------------------------------------
 
 export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
@@ -251,7 +220,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
       const ids = new Ids(doc);
       const name = op.name.trim() || 'Zone';
       if (op.rect.w <= 0 || op.rect.h <= 0) throw new OpError('A zone needs a width and a height.');
-      const zone: Zone = { id: ids.named('zone', name), name, rect: op.rect, cells: [], nodes: [], channels: [] };
+      const zone: Zone = newZone(ids.named('zone', name), name, op.rect);
       return { doc: { ...doc, zones: [...doc.zones, zone] }, select: [zone.id] };
     }
 
@@ -259,6 +228,11 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
       const zone = zoneOrThrow(doc, op.id);
       let next = { ...zone };
       if (op.name !== undefined) next.name = op.name.trim() || zone.name;
+      if (op.perSeat !== undefined) next.perSeat = op.perSeat;
+      if (op.art !== undefined) {
+        if (op.art !== null && !index.assets.has(op.art) && !index.components.has(op.art)) throw new OpError(`${op.art} is not an asset or a component.`);
+        next.art = op.art;
+      }
       if (op.rect) {
         if (op.rect.w <= 0 || op.rect.h <= 0) throw new OpError('A zone needs a width and a height.');
         const d: Pt = [op.rect.x - zone.rect.x, op.rect.y - zone.rect.y];
@@ -270,6 +244,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
     case 'move': {
       const sel = new Set(op.ids);
       const d: Pt = [op.dx, op.dy];
+      doc = moveSeatCopies(doc, op.ids, (c) => ({ ...c, x: c.x + op.dx, y: c.y + op.dy }));
       let next: BoardDoc = {
         ...doc,
         zones: doc.zones.map((z) => {
@@ -283,6 +258,13 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
     }
 
     case 'rotate': {
+      const copies = op.ids.filter((id) => parseSeatCopyId(id));
+      if (copies.length) {
+        // A seat's copy of a zone turns about its own middle.
+        const turned = moveSeatCopies(doc, copies, (c) => ({ ...c, degrees: (((c.degrees + op.degrees) % 360) + 360) % 360 }));
+        if (copies.length === op.ids.length) return { doc: turned };
+        doc = turned;
+      }
       const sel = new Set(op.ids);
       const pts: Pt[] = [];
       for (const z of doc.zones) {
@@ -326,9 +308,9 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
       for (const zone of zones) {
         const ids = new Ids(next);
         const copyId = ids.named('zone', `${zone.name} copy`);
-        const copy: Zone = { id: copyId, name: `${zone.name} copy`, rect: { ...zone.rect, x: zone.rect.x + op.dx, y: zone.rect.y + op.dy }, cells: [], nodes: [], channels: [] };
+        const copy: Zone = { ...newZone(copyId, `${zone.name} copy`, { ...zone.rect, x: zone.rect.x + op.dx, y: zone.rect.y + op.dy }), perSeat: zone.perSeat, art: zone.art };
         next = { ...next, zones: [...next.zones, copy] };
-        const layout = layoutFrom(next, [zone.id], 'layout.copy', 'copy');
+        const layout = layoutFrom(next, [zone.id], 'layout.copy', 'copy', true);
         const all = [...zone.cells.flatMap((c) => c.points), ...zone.nodes.filter((n) => n.anchor.at === 'free').map((n) => (n.anchor as { pos: Pt }).pos)];
         if (all.length) {
           const b = bounds(all);
@@ -338,7 +320,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
       }
       const rest = op.ids.filter((id) => !zones.some((z) => z.id === id));
       if (rest.length) {
-        const layout = layoutFrom(doc, rest, 'layout.copy', 'copy');
+        const layout = layoutFrom(doc, rest, 'layout.copy', 'copy', true);
         const { cells, nodes } = collect(doc, rest);
         const pts = [...cells.flatMap((c) => c.cell.points), ...nodes.filter((n) => n.node.anchor.at === 'free').map((n) => nodePos(n.zone, n.node))];
         const b = bounds(pts);
@@ -372,7 +354,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
       const pos = anchorPos(a, (id) => findCell(z, id));
       const there = z.nodes.find((n) => ptKey(nodePos(z, n)) === ptKey(pos));
       if (there) return { doc, select: [there.id], message: `${there.id} is already there.`, tone: 'info' };
-      const node: BoardNode = { id: new Ids(doc).numbered('node', zoneBase(z.id)), name: '', type: op.type ?? null, anchor: a };
+      const node: BoardNode = newNode(new Ids(doc).numbered('node', zoneBase(z.id)), op.type ?? null, a);
       return { doc: withZone(doc, z.id, (x) => ({ ...x, nodes: [...x.nodes, node] })), select: [node.id] };
     }
 
@@ -445,7 +427,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
           const want = z.cells.filter((c) => sel.has(c.id) && !z.nodes.some((n) => n.anchor.at === 'center' && n.anchor.cell === c.id));
           if (!want.length) return z;
           added += want.length;
-          return { ...z, nodes: [...z.nodes, ...want.map((c) => ({ id: ids.numbered('node', zoneBase(z.id)), name: '', type: null, anchor: { at: 'center' as const, cell: c.id } }))] };
+          return { ...z, nodes: [...z.nodes, ...want.map((c) => newNode(ids.numbered('node', zoneBase(z.id)), null, { at: 'center', cell: c.id }))] };
         }),
       };
       return { doc: next, message: added ? `Added ${plural(added, 'centre node')}.` : 'Those cells already have centre nodes.', tone: added ? 'ok' : 'info' };
@@ -508,7 +490,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
           let nid = centre.get(c.id);
           if (!nid) {
             nid = ids.numbered('node', zoneBase(zone.id));
-            nodes.push({ id: nid, name: '', type: null, anchor: { at: 'center', cell: c.id } });
+            nodes.push(newNode(nid, null, { at: 'center', cell: c.id }));
             centre.set(c.id, nid);
             nodesAdded++;
           }
@@ -536,11 +518,11 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
       const ids = new Ids(doc);
       if (op.kind === 'node') {
         const name = op.name?.trim() || 'New node type';
-        const t: NodeType = { id: ids.named('node_type', name), name, color: nextColour([...doc.nodeTypes, ...doc.channelTypes]) };
+        const t: NodeType = { id: ids.named('node_type', name), name, color: nextColour([...doc.nodeTypes, ...doc.channelTypes]), holds: 'stack', allow: noRules(), block: noRules() };
         return { doc: { ...doc, nodeTypes: [...doc.nodeTypes, t] }, select: [t.id] };
       }
       const name = op.name?.trim() || 'New channel type';
-      const t: ChannelType = { id: ids.named('channel_type', name), name, color: nextColour([...doc.nodeTypes, ...doc.channelTypes]), direction: 'two_way', angle: 'any' };
+      const t: ChannelType = { id: ids.named('channel_type', name), name, color: nextColour([...doc.nodeTypes, ...doc.channelTypes]), direction: 'two_way', angle: 'any', allow: noRules(), block: noRules() };
       return { doc: { ...doc, channelTypes: [...doc.channelTypes, t] }, select: [t.id] };
     }
 
@@ -551,6 +533,9 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
         ...(op.color !== undefined ? { color: op.color } : {}),
         ...('direction' in t && op.direction !== undefined ? { direction: op.direction } : {}),
         ...('angle' in t && op.angle !== undefined ? { angle: op.angle } : {}),
+        ...('holds' in t && op.holds !== undefined ? { holds: op.holds } : {}),
+        ...(op.allow !== undefined ? { allow: op.allow } : {}),
+        ...(op.block !== undefined ? { block: op.block } : {}),
       });
       if (index.nodeTypes.has(op.id)) return { doc: { ...doc, nodeTypes: doc.nodeTypes.map((t) => (t.id === op.id ? patch(t) : t)) } };
       if (index.channelTypes.has(op.id)) return { doc: { ...doc, channelTypes: doc.channelTypes.map((t) => (t.id === op.id ? patch(t) : t)) } };
@@ -610,7 +595,32 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
       const id = ids.has(op.type.id) ? ids.named('channel_type', op.type.name) : op.type.id;
       return { doc: { ...doc, channelTypes: [...doc.channelTypes, { ...op.type, id }] }, select: [id], message: `Copied the channel type “${op.type.name}” into the project as ${id}.`, tone: 'ok' };
     }
+
+    default:
+      if (THING_OPS.has(op.op)) return applyThingOp(doc, op as ThingOp);
+      throw new OpError(`Unknown edit: ${(op as { op: string }).op}.`);
   }
+}
+
+/** Moves or turns seats' copies of per-seat zones (IDs such as zone.player_area@2). */
+function moveSeatCopies(doc: BoardDoc, ids: readonly string[], f: (c: { x: number; y: number; degrees: number }) => { x: number; y: number; degrees: number }): BoardDoc {
+  const bySeat = new Map<string, number[]>();
+  for (const id of ids) {
+    const c = parseSeatCopyId(id);
+    if (c && c.seat >= 2) bySeat.set(c.zone, [...(bySeat.get(c.zone) ?? []), c.seat]);
+  }
+  if (bySeat.size === 0) return doc;
+  return {
+    ...doc,
+    zones: doc.zones.map((z) => {
+      const seats = bySeat.get(z.id);
+      if (!seats || !z.perSeat) return z;
+      const last = Math.max(...seats, z.seatCopies.length + 1);
+      // Every seat up to the last one moved gets a place of its own, so the ones before it stay where they are.
+      const seatCopies = Array.from({ length: last - 1 }, (_, i) => seatCopyAt(z, i + 2)).map((c, i) => (seats.includes(i + 2) ? f(c) : c));
+      return { ...z, seatCopies };
+    }),
+  };
 }
 
 /** Cells and free nodes that were moved into another zone join that zone, with their nodes and channels. */
@@ -643,44 +653,35 @@ function rehome(doc: BoardDoc, ids: readonly string[]): BoardDoc {
 }
 
 /**
- * Renames an ID and every reference to it: a zone's channels that end on it, a cell's
- * nodes, a node's channels, a type's nodes or channels (in saved layouts too). The fields
- * that hold IDs are named here, not guessed.
+ * Renames an ID and every reference to it (the reference fields are listed in
+ * `refs.ts`). Renaming a kind of one's own renames its components too, since their IDs
+ * start with the kind's name.
  */
 function rename(doc: BoardDoc, from: string, to: string): OpResult {
   const index = indexOf(doc);
-  if (!index.ids.has(from)) throw new OpError(`${from} does not exist.`);
+  if (!index.ids.has(from) || doc.reserved.includes(from)) throw new OpError(`${from} does not exist.`);
   if (from === to) return { doc };
+  if (isBuiltinKind(from)) throw new OpError('The built-in kinds cannot be renamed.');
   const taken = new Set(index.ids);
   taken.delete(from);
   const problem = idProblem(to, taken, idKind(from));
   if (problem) throw new OpError(problem);
-  const r = (v: string) => (v === from ? to : v);
-  const rn = (v: string | null) => (v === from ? to : v);
-  const zones = doc.zones.map((z) => ({
-    ...z,
-    id: r(z.id),
-    cells: z.cells.map((c) => (c.id === from ? { ...c, id: to } : c)),
-    nodes: z.nodes.map((n) => ({ ...n, id: r(n.id), type: rn(n.type), anchor: n.anchor.at === 'free' ? n.anchor : { ...n.anchor, cell: r(n.anchor.cell) } })),
-    channels: z.channels.map((c) => ({ ...c, id: r(c.id), type: rn(c.type), from: r(c.from), to: r(c.to) })),
-  }));
-  return {
-    doc: {
-      ...doc,
-      zones,
-      nodeTypes: doc.nodeTypes.map((t) => (t.id === from ? { ...t, id: to } : t)),
-      channelTypes: doc.channelTypes.map((t) => (t.id === from ? { ...t, id: to } : t)),
-      layouts: doc.layouts.map((l) => ({
-        ...l,
-        id: r(l.id),
-        nodes: l.nodes.map((n) => ({ ...n, type: rn(n.type) })),
-        channels: l.channels.map((c) => ({ ...c, type: rn(c.type) })),
-      })),
-    },
-    select: [to],
-    message: `Renamed ${from} to ${to}.`,
-    tone: 'ok',
-  };
+  const map = new Map([[from, to]]);
+  if (idKind(from) === 'kind') {
+    if (isBuiltinKind(to) || RESERVED.has(componentKind(to))) throw new OpError(`${componentKind(to)} cannot be a kind's name: other IDs start with it.`);
+    const oldKind = componentKind(from);
+    const newKind = componentKind(to);
+    for (const t of doc.templates)
+      if (t.kind === from)
+        for (const c of t.components) {
+          const next = `${newKind}.${c.id.slice(oldKind.length + 1)}`;
+          if (taken.has(next)) throw new OpError(`${next} is already used, so the kind's components cannot follow it.`);
+          map.set(c.id, next);
+        }
+  }
+  const renamed = mapIds(doc, (id) => map.get(id) ?? id);
+  const more = map.size - 1;
+  return { doc: renamed, select: [to], message: `Renamed ${from} to ${to}${more ? `, and its ${plural(more, 'component')}` : ''}.`, tone: 'ok' };
 }
 
 /** The types a saved layout uses, for copying it into the app's library with them. */
