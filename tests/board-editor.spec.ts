@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { board, click, counts, drag, drawZone, newProject, readFile, readJson, save, start, tool } from './helpers';
+import { at, board, click, counts, drag, drawZone, newProject, readFile, readJson, save, start, tool } from './helpers';
 
 // The board editor (Stage 2), worked as a person would: made-up boards only.
 
@@ -21,6 +21,26 @@ test('a zone is drawn on the table at its physical size, and saved as two files'
   await save(page);
   expect(await readJson(page, `${root}/boards/main_board.json`)).toEqual({ id: 'zone.main_board', name: 'Main board', cells: [], nodes: [], channels: [] });
   expect(await readJson(page, `${root}/boards/main_board.layout.json`)).toEqual({ zone: 'zone.main_board', rect: [40, 60, 220, 200], cells: [], nodes: [], channels: [] });
+});
+
+test('a drag that ends before the screen catches up still ends where the pointer let go', async ({ page }) => {
+  await start(page);
+  await newProject(page);
+  await tool(page, 'Zone');
+  const a = await at(page, [40, 60]);
+  const b = await at(page, [260, 240]);
+  // Press, moves and release in one go, with no chance to draw in between.
+  await page.evaluate(([a, b]) => {
+    const canvas = document.querySelector('[data-testid="board-canvas"]')!;
+    const send = (type: string, [x, y]: number[]) => canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 7, bubbles: true }));
+    send('pointerdown', a);
+    send('pointermove', [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+    send('pointermove', b);
+    send('pointerup', b);
+  }, [a, b]);
+  const dialog = page.getByRole('dialog', { name: 'New zone' });
+  await dialog.getByRole('button', { name: 'Make zone' }).click();
+  expect((await board(page)).zones[0].rect).toEqual({ x: 40, y: 60, w: 220, h: 180 });
 });
 
 test('a hex grid is generated in a zone; undo and redo take it away and bring it back', async ({ page }) => {

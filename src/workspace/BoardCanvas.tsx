@@ -88,7 +88,14 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
   const ed = useEditor((e) => e);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>(EMPTY_VIEW);
-  const [act, setAct] = useState<Interaction>(null);
+  const [act, setActState] = useState<Interaction>(null);
+  // The interaction as of the latest pointer event, which can be ahead of the last render:
+  // a release that comes before the last move is drawn must still see that move.
+  const actRef = useRef<Interaction>(null);
+  const setAct = useCallback((next: Interaction) => {
+    actRef.current = next;
+    setActState(next);
+  }, []);
   const [poly, setPoly] = useState<Pt[]>([]);
   const [cursorS, setCursorS] = useState<Pt | null>(null);
   const [space, setSpace] = useState(false);
@@ -305,7 +312,7 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
       if (e.key === 'Escape') {
         if (editor.get().placing) editor.set({ placing: null });
         else if (poly.length) setPoly([]);
-        else if (act) setAct(null);
+        else if (actRef.current) setAct(null);
         else app.set({ selection: null });
         return;
       }
@@ -371,7 +378,7 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [poly, act, finishPoly]);
+  }, [poly, finishPoly, setAct]);
 
   // Leaving the cell tool drops a half-drawn cell.
   useEffect(() => {
@@ -388,7 +395,11 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (!board) return;
-    canvasRef.current!.setPointerCapture(e.pointerId);
+    try {
+      canvasRef.current!.setPointerCapture(e.pointerId);
+    } catch {
+      // A pointer the browser no longer tracks; the drag still works inside the canvas.
+    }
     const s = local(e);
     const t = toTable(xf, s);
     if (e.button === 1 || space || e.button === 2) {
@@ -449,64 +460,66 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
     }
   };
 
-  const onPointerMove = (e: React.PointerEvent) => {
-    const s = local(e);
-    setCursorS(s);
-    if (!act || !board) return;
-    const t = toTable(xf, s);
-    switch (act.kind) {
-      case 'pan':
-        setView({ ...act.start, cx: act.start.cx - (s[0] - act.startS[0]) / act.start.zoom, cy: act.start.cy - (s[1] - act.startS[1]) / act.start.zoom });
-        return;
+  /** The interaction after the pointer reaches `s` (screen) / `t` (table). Panning is handled apart. */
+  const advance = (cur: Exclude<Interaction, null>, s: Pt, t: Pt): Interaction => {
+    if (!board) return cur;
+    switch (cur.kind) {
       case 'marquee':
-        setAct({ ...act, b: s });
-        return;
+        return { ...cur, b: s };
       case 'move': {
-        if (!act.moved && dist(s, act.startS) < 3) return;
-        const raw: Pt = [t[0] - act.startT[0], t[1] - act.startT[1]];
-        setAct({ ...act, moved: true, d: snapOn ? moveSnap(board, act.ids, raw, step, xf) : raw });
-        return;
+        if (!cur.moved && dist(s, cur.startS) < 3) return cur;
+        const raw: Pt = [t[0] - cur.startT[0], t[1] - cur.startT[1]];
+        return { ...cur, moved: true, d: snapOn ? moveSnap(board, cur.ids, raw, step, xf) : raw };
       }
       case 'zone':
-        setAct({ ...act, b: snapOn ? snapToGrid(t, step) : t });
-        return;
+        return { ...cur, b: snapOn ? snapToGrid(t, step) : t };
       case 'resize': {
         const p = snapOn ? snapToGrid(t, step) : t;
-        const r0 = act.start;
+        const r0 = cur.start;
         let x0 = r0.x;
         let y0 = r0.y;
         let x1 = r0.x + r0.w;
         let y1 = r0.y + r0.h;
-        if (act.handle.includes('w')) x0 = Math.min(p[0], x1 - step);
-        if (act.handle.includes('e')) x1 = Math.max(p[0], x0 + step);
-        if (act.handle.includes('n')) y0 = Math.min(p[1], y1 - step);
-        if (act.handle.includes('s')) y1 = Math.max(p[1], y0 + step);
-        setAct({ ...act, r: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } });
-        return;
+        if (cur.handle.includes('w')) x0 = Math.min(p[0], x1 - step);
+        if (cur.handle.includes('e')) x1 = Math.max(p[0], x0 + step);
+        if (cur.handle.includes('n')) y0 = Math.min(p[1], y1 - step);
+        if (cur.handle.includes('s')) y1 = Math.max(p[1], y0 + step);
+        return { ...cur, r: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } };
       }
       case 'press-cell':
-        if (dist(s, act.startS) > 4) {
-          const a = snapPoint(board, xf, toTable(xf, act.startS), step, snapOn).p;
-          setAct({ kind: 'cell-rect', a, b: snapPoint(board, xf, t, step, snapOn).p });
-        }
-        return;
+        if (dist(s, cur.startS) <= 4) return cur;
+        return { kind: 'cell-rect', a: snapPoint(board, xf, toTable(xf, cur.startS), step, snapOn).p, b: snapPoint(board, xf, t, step, snapOn).p };
       case 'cell-rect':
-        setAct({ ...act, b: snapPoint(board, xf, t, step, snapOn).p });
-        return;
+        return { ...cur, b: snapPoint(board, xf, t, step, snapOn).p };
       case 'link': {
         const target = endAt(board, xf, s, measure);
-        setAct({ ...act, toS: s, target: target && target !== act.from ? target : null });
-        return;
+        return { ...cur, toS: s, target: target && target !== cur.from ? target : null };
       }
+      case 'pan':
+        return cur;
     }
   };
 
+  const onPointerMove = (e: React.PointerEvent) => {
+    const s = local(e);
+    setCursorS(s);
+    const cur = actRef.current;
+    if (!cur || !board) return;
+    if (cur.kind === 'pan') {
+      setView({ ...cur.start, cx: cur.start.cx - (s[0] - cur.startS[0]) / cur.start.zoom, cy: cur.start.cy - (s[1] - cur.startS[1]) / cur.start.zoom });
+      return;
+    }
+    const next = advance(cur, s, toTable(xf, s));
+    if (next !== cur) setAct(next);
+  };
+
   const onPointerUp = (e: React.PointerEvent) => {
-    const a = act;
+    const cur = actRef.current;
     setAct(null);
-    if (!a || !board) return;
+    if (!cur || !board) return;
     const s = local(e);
     const t = toTable(xf, s);
+    const a = advance(cur, s, t)!;
     switch (a.kind) {
       case 'marquee': {
         const r = rectFrom(toTable(xf, a.a), toTable(xf, a.b));
