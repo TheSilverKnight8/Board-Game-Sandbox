@@ -372,9 +372,95 @@ Keys added in Stage 3 are written only when they are set, so the files of a Stag
 - **The design is locked during a playtest**: edits and the players are refused with a note; the unit, snapping and the project's name can still change.
 - **The properties panel becomes the playtest's inspector** while a playtest runs.
 
+## Stage 5: The language
+
+### Caleb's answers (Stage 5)
+
+| Question | Answer |
+| --- | --- |
+| Test rules from the reference games | Same shape, made up: the repository holds only rules with made-up names and numbers that have the same structure as a reference rule; reference rules stay in Caleb's private testing. (This answers the question left open before Stage 5.) |
+| How rules name things | Thing, plus one type per kind: `Thing` is any thing; `Card`, `Piece`, `Token`, `Die`, `Tile` and kinds of one's own (`Ship`) are kinds of Thing, so a rule can take any thing or only cards. |
+| Rules on things | Yes, on templates too: a rule on a template applies to each of its components, a rule on a component to that one only; inside it the thing is `self`, and the rule's own `if` says where the thing must be for it to apply. |
+| Players' actions | By hand, plus named actions: hand moves stay, rules react to them and can refuse them; a game can also name actions, each with a condition and an effect, offered as buttons when allowed. |
+| Properties | Declared, with a type: each property is declared once (on a type, a template, a component, players, nodes or the game) with a type and a starting value, so the editor checks and completes it. Template fields stay read-only data. |
+| Answering an ask | On the board and a list: the choices are marked on the board and listed in a panel; click either, with Done when several are to be chosen. |
+| Split | One stage. |
+| Keywords and plan | "Approve the plan". |
+
+### The keywords (approved: "Approve the plan")
+
+Each keyword has one meaning and no synonym (SPEC: STE vocabulary rules), and maps to one block in Stage 6. The list can grow when a rule proves hard to write (SPEC: Next steps).
+
+| Keyword | Its one meaning |
+| --- | --- |
+| `on` | Starts a rule that runs as the event happens; its changes are part of the event. |
+| `before` | Starts a rule that runs in the response window, before the event takes effect. |
+| `after` | Starts a rule that runs once the event and its `on` rules are done. |
+| `action` | Names something a player can do, offered as a button while its `if` holds. |
+| `define` | Names a reusable piece of rules (a library function), called by its name. |
+| `return` | Ends a `define` here, giving back the value that follows, if any. |
+| `property` | Declares a property with its type and starting value. |
+| `self` | The stage, type, template or component the rules are written on. |
+| `if` | Do what follows only when the condition is true (also a rule's or an action's condition). |
+| `else` | What to do when the `if` before it is false. |
+| `for each` | Do the block once for every item of a list. |
+| `repeat` | Do the block a number of times. |
+| `while` | Do the block again for as long as the condition is true (capped). |
+| `and`, `or`, `not` | Both are true; at least one is true; the opposite. |
+| `yes`, `no` | The two values of a YesNo. |
+| `nothing` | No value: no owner, or the top of an empty node. |
+| `is` | Has this type (never "equals"; that is `==`). |
+| `in` | Is one of the items of a list. |
+| `where` | Keeps only the items of a list for which the condition is true. |
+| `it` | Inside `where`, the item being looked at. |
+| `of` | In a type, what a list holds (`List of Card`). |
+| `move` | Puts things on top of another node. |
+| `flip` | Changes which face is up: to the next face, or to the one named. |
+| `roll` | Turns dice to faces picked by the seeded generator. |
+| `shuffle` | Puts a node's things in an order picked by the seeded generator. |
+| `add` | Raises a resource count on a node. |
+| `remove` | Lowers a resource count on a node (things are moved, never removed). |
+| `to` | Where a move, flip or add goes. |
+| `from` | What a remove or a choose takes out of. |
+| `note` | Writes a line in the log. |
+| `ask` | Pauses the rules until a player answers. |
+| `choose` | How many items the player picks, and from what. |
+| `chosen` | What the last `ask` got: a list, or the one item when one is chosen. |
+| `pass` | The acting player passes. |
+| `end` | Ends the turn, a stage's run, or the game, now. |
+| `win` | These players win, and the game ends. |
+| `lose` | These players lose and are out; turns skip them. |
+| `refuse` | In a `before` rule: the event does not happen, with the reason shown. |
+
+**Symbols** carry the rest of the structure (SPEC): indentation and `:` for blocks, `#` for comments; `=`, `+=` and `-=` to set; `==`, `!=`, `<`, `<=`, `>` and `>=` to compare; `+`, `-`, `*` and `/`; `( )` for an event's or a function's details, `[ ]` for lists, `.` for paths.
+
+**Built-in names** (the starter library, not keywords; a game can define its own):
+
+- Types: `Thing`, with `Card`, `Piece`, `Token`, `Die`, `Tile` and kinds of one's own; `Node`, `Zone`, `Player`, `Stage` (SPEC); `Channel`, `Turn` and `Resource` *(builder's additions)*; `Number`, `Text`, `YesNo` and `List of …`.
+- Values: `players` (the seats still in play), `actor` (the player taking the action being run), `turn` (the turn under way), `game` (game-wide properties).
+- Events: `move`, `flip`, `roll`, `shuffle`, `add`, `remove`, `pass`, `win` and `lose`; `start` and `end` of a turn, a stage's run, or the game; every `action`, and every `define` that changes something, under its own name. A rule's details name the event's details in order; a detail given a type (`on move(c: Card)`) or written as `self` narrows when the rule runs *(builder's choice)*.
+- Functions: `count`, `total`, `floor`, `max`, `min`, `top`, `random` (seeded) and `draw`, which is written in the language itself (SPEC).
+- Paths: IDs are written as they are (`node.discard`, `stage.round`); `p.hand` is seat p's copy of a per-seat node; `n.coins` is a resource's count on a node; `t.cost` reads a template field.
+
+Departures from SPEC's provisional example *(builder's choices)*: library computations are functions (`total(dice)` rather than `dice.total`, as `count(p.hand)` is); the item inside `where` is named `it` rather than left bare, so its properties cannot be mistaken for other names.
+
+### The plan (approved: "Approve the plan")
+
+1. **The keywords as approved**, with the built-in names written as a starter library.
+2. **Files:** the game's rules in `rules/<name>.rules`, as many files as wanted; rules on a stage, a node or channel type, a template or a component in `rules/` at their ID's path (`rules/node_type/water.rules`, `rules/card/harbour.rules`), moved when the ID is renamed *(builder's choice)*.
+3. **Parser and type checker:** types, names, IDs, declared properties, and the naming rule (SPEC), with each error's line and column.
+4. **The interpreter, in the engine:** `before` rules, then the response window, the event, `on` rules and `after` rules. Rules run in the order written, files in the project tree's order *(builder's choice)*. Every change is logged, grouped under the rule that made it. An `ask`'s answer is recorded, so stepping and replaying give the same game. Randomness comes only from the seeded generator. A cap on the steps of one action stops a runaway loop, with the place in the console.
+5. **Rules in play:** named actions as buttons (the game's own in the play bar; a thing's or a node's own in the inspector); declared properties; a stage's who acts set by rules (`self.order`); `end`, `win` and `lose` beside the game-end conditions; a rule's error refuses the action and shows the error.
+6. **Answering in a playtest** (Caleb): the choices marked on the board and listed in the properties panel, with Done for several; the pass-the-device cover when another seat must answer; **Force the next random pick** for rolls, shuffles and draws made by rules (SPEC: force a draw or roll).
+7. **The script editor:** a Rules tab in the bottom dock that floats like the others, built on CodeMirror 6 *(builder's choice)*: highlighting, live errors as one types, and completion of keywords, names, properties and IDs. Cmd+S saves it with the project.
+8. **Project tree:** a Rules group for the game's files (+ for a new one); **Rules** in the properties of stages, types, templates and components; a mark on what has rules.
+9. **Renames and deletes reach the rules**; a rule naming a deleted ID shows an error.
+10. **Format version 5**, then tests with made-up games, docs, version 0.5.0, and ask before merging.
+
+**Not in Stage 5:** the block view (Stage 6); graph queries such as `adjacent to`, and boards changing during play (Stage 7); bots and saved games (Stage 8); the rulebook creator (planned).
+
 ## Questions for Caleb
 
-- **Before Stage 5:** does "keep reference games out" cover short single-rule test scripts (like the Catan robber example already in `SPEC.md`), or only full recreations?
 - **Left as they are until Caleb says otherwise (from the Stage 2 checkpoint):** whether diagonal channels should run through the corner nodes they cross, and Connect touching cells through shared edge nodes; and clearer drawing (lighter cell outlines, a different shape for each kind of node).
 
 ## Testing (Stage 1)
