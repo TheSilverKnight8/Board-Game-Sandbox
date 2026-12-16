@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { ArrowLeft, Dices, Minus, MoveRight, Plus, RefreshCw, Shuffle } from 'lucide-react';
+import { ArrowLeft, Check, Dices, Minus, MoveRight, Plus, RefreshCw, Shuffle, Sparkles, Target, Undo2, X } from 'lucide-react';
 import { HOLDING_LABEL } from './ThingProperties';
 import type { PlayAction } from '../lib/play/session';
-import type { InspectView, PlayView } from '../lib/play/view';
+import type { ActionButton, InspectView, PlayView, PropLine } from '../lib/play/view';
 import { Field } from '../components/fields';
-import { Button, Select } from '../components/ui';
+import { Button, Select, cx } from '../components/ui';
 import { usePanel } from './context';
 import { Act, Actions, Mono } from './parts';
 
@@ -17,9 +17,17 @@ export function PlayDetail({ play }: { play: PlayView }) {
   const { dispatch } = usePanel();
   const send = (action: PlayAction) => dispatch({ type: 'play', action });
   const i = play.inspect;
-  if (!i) return <Overview play={play} />;
+  const ask = play.ask && <AskDetail ask={play.ask} send={send} />;
+  if (!i)
+    return (
+      <>
+        {ask}
+        <Overview play={play} send={send} />
+      </>
+    );
   return (
     <>
+      {ask}
       <button type="button" className="flex items-center gap-1 text-[0.8125rem] text-muted hover:text-ink" onClick={() => send({ do: 'inspect-none' })}>
         <ArrowLeft className="size-3.5" /> The playtest
       </button>
@@ -28,7 +36,83 @@ export function PlayDetail({ play }: { play: PlayView }) {
   );
 }
 
-function Overview({ play }: { play: PlayView }) {
+/** The rules' question (Caleb: the choices marked on the board and listed, with Done when several are to be chosen). */
+function AskDetail({ ask, send }: { ask: NonNullable<PlayView['ask']>; send: (a: PlayAction) => void }) {
+  const picked = ask.options.filter((o) => o.picked).length;
+  return (
+    <section className="space-y-2 rounded-lg border border-accent/50 bg-accent/5 p-2.5" data-testid="play-ask">
+      <h3 className="text-lg">{ask.prompt || 'Choose'}</h3>
+      <p className="text-[0.8125rem] text-muted">
+        The rules ask {ask.seatName} to choose {ask.count === 1 ? 'one' : ask.count} of these. They are marked on the board too.
+      </p>
+      {!ask.canAnswer && <p className="text-[0.8125rem] text-accent">Pass the device to {ask.seatName} to answer.</p>}
+      <ul className="space-y-1" aria-label="Choices">
+        {ask.options.map((o) => (
+          <li key={o.index}>
+            <button
+              type="button"
+              disabled={!ask.canAnswer}
+              aria-pressed={o.picked}
+              onClick={() => send({ do: 'pick', index: o.index })}
+              className={cx(
+                'flex w-full items-center gap-1.5 rounded-md border px-2 py-1 text-left text-[0.8125rem] transition disabled:opacity-60',
+                o.picked ? 'border-accent bg-accent/10' : 'border-line bg-surface hover:border-navy',
+              )}
+            >
+              {o.picked ? <Check className="size-3.5 shrink-0 text-accent" /> : <Target className="size-3.5 shrink-0 text-muted" />}
+              <span className="min-w-0 flex-1 truncate">{o.label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-1.5">
+        {ask.count > 1 && (
+          <Button size="xs" variant="primary" disabled={!ask.canAnswer || picked !== ask.count} onClick={() => send({ do: 'answer' })}>
+            <Check className="size-3.5" /> Done ({picked} of {ask.count})
+          </Button>
+        )}
+        <Button size="xs" variant="ghost" onClick={() => send({ do: 'take-back' })} title="Takes back what led to the question">
+          <Undo2 className="size-3.5" /> Take back
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** Named actions offered as buttons (Caleb: by hand, plus named actions). */
+function ActionButtons({ actions, send }: { actions: ActionButton[]; send: (a: PlayAction) => void }) {
+  if (!actions.length) return null;
+  return (
+    <Field label="Actions">
+      <div className="flex flex-wrap gap-1.5">
+        {actions.map((a) => (
+          <Button key={`${a.name}:${JSON.stringify(a.self)}`} size="xs" onClick={() => send({ do: 'action', name: a.name, self: a.self })} data-testid={`play-action-${a.name}`}>
+            <Sparkles className="size-3.5" /> {a.label}
+          </Button>
+        ))}
+      </div>
+    </Field>
+  );
+}
+
+/** Properties declared by rules, with their values now. */
+function PropList({ label, props }: { label: string; props: PropLine[] }) {
+  if (!props.length) return null;
+  return (
+    <Field label={label}>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[0.8125rem]">
+        {props.map((p) => (
+          <div key={p.name} className="contents">
+            <dt className="text-muted">{p.name}</dt>
+            <dd className="min-w-0 break-words font-mono tabular-nums">{p.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Field>
+  );
+}
+
+function Overview({ play, send }: { play: PlayView; send: (a: PlayAction) => void }) {
   return (
     <>
       <h3 className="text-lg">Playtest</h3>
@@ -50,6 +134,29 @@ function Overview({ play }: { play: PlayView }) {
         <Mono>{play.seed}</Mono>
       </Field>
       <Field label="Viewing">{play.viewer === 'all' ? 'Everything (every seat’s things, face up to you)' : `${play.seats[play.viewer - 1]?.name}’s view`}</Field>
+      <ActionButtons actions={play.actions} send={send} />
+      <PropList label="The game" props={play.props.game} />
+      {play.props.seats.map((s) => (
+        <PropList key={s.name} label={s.name} props={s.props} />
+      ))}
+      {play.rules && (
+        <Field label="Forced for the rules" hint="Look at a die to force the rules’ next roll, or at a thing to make it their next random pick (a draw from a bag, a shuffle’s top, random()).">
+          {play.force.length === 0 ? (
+            <span className="text-[0.8125rem] text-muted">Nothing: the seeded generator picks.</span>
+          ) : (
+            <div className="space-y-1">
+              <ol className="list-inside list-decimal text-[0.8125rem]" data-testid="play-force">
+                {play.force.map((f, n) => (
+                  <li key={n}>{f}</li>
+                ))}
+              </ol>
+              <Button size="xs" variant="ghost" onClick={() => send({ do: 'force-clear' })}>
+                <X className="size-3.5" /> Clear
+              </Button>
+            </div>
+          )}
+        </Field>
+      )}
       <p className="text-[0.8125rem] leading-relaxed text-muted">
         Drag a thing to another node to move it: from a stack its top, from a bag one at random. Drag a resource chip to move 1. Click a thing or a node to look at it here. Each action ends with End action; Cmd+Z takes back a change, or steps back through the log.
         {play.free ? ' Free move is on: channels, types and limits do not apply.' : ''}
@@ -79,6 +186,8 @@ function PlaceDetail({ i, play, send }: { i: Extract<InspectView, { kind: 'place
   return (
     <>
       <h3 className="text-lg">{i.name}</h3>
+      <ActionButtons actions={i.actions} send={send} />
+      <PropList label="Properties" props={i.props} />
       <Field label="Holds things as">{HOLDING_LABEL[i.holds].label}</Field>
       <Field label={`Holds ${i.things.length}`} hint={i.holds === 'stack' && i.things.length > 1 ? 'The first is the top.' : undefined}>
         {i.things.length === 0 ? (
@@ -159,10 +268,13 @@ function PlaceDetail({ i, play, send }: { i: Extract<InspectView, { kind: 'place
 function ThingDetail({ i, play, send }: { i: Extract<InspectView, { kind: 'thing' }>; play: PlayView; send: (a: PlayAction) => void }) {
   const [to, setTo] = useState('');
   const [forced, setForced] = useState('');
+  const [ruleFace, setRuleFace] = useState('');
   const turns = i.known ? i.faces.filter((f) => f !== i.face) : [];
   return (
     <>
       <h3 className="text-lg">{i.label}</h3>
+      <ActionButtons actions={i.actions} send={send} />
+      <PropList label="Properties" props={i.props} />
       <Field label="Template">{i.template}</Field>
       <Field label="Face up">{i.known ? (i.face ?? '–') + (i.faceDown ? ' (face down: the other seats see its back)' : '') : 'Hidden from this view'}</Field>
       <Field label="Owner">{i.owner ?? 'No one'}</Field>
@@ -216,6 +328,30 @@ function ThingDetail({ i, play, send }: { i: Extract<InspectView, { kind: 'thing
           </Button>
         </div>
       </Field>
+      {play.rules && (
+        <Field label="Force for the rules" hint="Queued for the rules’ next random pick or roll; the playtest’s overview lists the queue.">
+          <div className="space-y-1.5">
+            <Button size="xs" onClick={() => send({ do: 'force', thing: true })}>
+              <Target className="size-3.5" /> Their next random pick
+            </Button>
+            {i.faces.length > 1 && (
+              <div className="flex gap-1.5">
+                <Select aria-label="The rules’ next roll" value={ruleFace} onChange={(e) => setRuleFace(e.target.value)} className="h-8 rounded-lg py-0 text-[0.8125rem]" wrapperClassName="flex-1">
+                  <option value="">Their next roll shows…</option>
+                  {i.faces.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </Select>
+                <Button size="xs" disabled={!ruleFace} onClick={() => send({ do: 'force', face: ruleFace })}>
+                  Queue
+                </Button>
+              </div>
+            )}
+          </div>
+        </Field>
+      )}
     </>
   );
 }

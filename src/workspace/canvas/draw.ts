@@ -51,7 +51,12 @@ export interface Overlay {
   /** The node a component dragged from the project tree would land on. */
   dropOn?: string | null;
   /** In a playtest: the place being looked at, and the place a dragged thing would go to (a node, and the seat of its copy). */
-  play?: { inspected: { node: string; seat: number | null } | null; target: { node: string; seat: number | null } | null };
+  play?: {
+    inspected: { node: string; seat: number | null } | null;
+    target: { node: string; seat: number | null } | null;
+    /** The rules' question: its choices on the board, a thing (by its index in the place) or a node itself (index null). */
+    choices?: { node: string; seat: number | null; index: number | null; picked: boolean }[];
+  };
 }
 
 function alpha(hex: string, a: number): string {
@@ -229,6 +234,19 @@ function drawZones(ctx: CanvasRenderingContext2D, doc: BoardDoc, zones: readonly
         const l = layoutNode(doc, z, n, xf, items);
         // In a playtest each thing shows its own owner's colour.
         if (l) drawNodeThings(ctx, xf, tc, l, tc.play ? null : seat, { navy: pal.navy, cream: pal.cream });
+        // The rules' choices among what it holds: each thing that shows is outlined.
+        if (l)
+          for (const c of ov.play?.choices ?? []) {
+            if (c.node !== n.id || c.seat !== seat || c.index === null) continue;
+            const slot = l.slots.find((x) => x.index === c.index);
+            if (!slot) continue;
+            const [sx, sy] = toScreen(xf, [slot.x, slot.y]);
+            ctx.setLineDash(c.picked ? [] : [5, 3]);
+            ctx.lineWidth = c.picked ? 3 : 2;
+            ctx.strokeStyle = pal.accent;
+            ctx.strokeRect(sx - 3, sy - 3, slot.w * xf.zoom + 6, slot.h * xf.zoom + 6);
+            ctx.setLineDash([]);
+          }
         drawResources(ctx, doc, xf, tc, z, n, chipsBelow(xf, z, n, l, NODE_R), { navy: pal.navy, surface: pal.surface }, tc.play ? tc.play.counts(n.id, seat) : n.resources);
       }
   const at = (p: { node: string; seat: number | null } | null | undefined, z: Zone, id: string) => !!p && p.node === id && p.seat === seatOf(z);
@@ -253,6 +271,18 @@ function drawZones(ctx: CanvasRenderingContext2D, doc: BoardDoc, zones: readonly
       ctx.lineWidth = sel ? 2.5 : 1.5;
       ctx.strokeStyle = sel ? pal.accent : hover ? pal.navy : alpha(pal.navy, 0.85);
       ctx.stroke();
+      // A choice of the rules' question here that is not a thing showing on top: the node is ringed.
+      const ringed = (ov.play?.choices ?? []).filter((c) => c.node === n.id && c.seat === seatOf(z) && (c.index === null || !visibleSlot(doc, z, n, xf, tc, seatOf(z), c.index)));
+      if (ringed.length) {
+        const picked = ringed.some((c) => c.picked);
+        ctx.beginPath();
+        ctx.arc(x, y, NODE_R + 9, 0, Math.PI * 2);
+        ctx.setLineDash(picked ? [] : [5, 3]);
+        ctx.lineWidth = picked ? 3 : 2;
+        ctx.strokeStyle = pal.accent;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       if (sel || dropOn) {
         ctx.beginPath();
         ctx.arc(x, y, NODE_R + 4, 0, Math.PI * 2);
@@ -376,4 +406,11 @@ function drawOverlay(ctx: CanvasRenderingContext2D, xf: Xf, pal: Palette, ov: Ov
       ctx.fillText(ov.marker.kind, x + 9, y - 6);
     }
   }
+}
+
+/** Whether the thing at an index of a node shows on the board as a slot of its own (not under the top of a stack, nor in a bag). */
+function visibleSlot(doc: BoardDoc, z: Zone, n: Zone['nodes'][number], xf: Xf, tc: ThingsContext | null | undefined, seat: number | null, index: number): boolean {
+  if (!tc?.play) return false;
+  const l = layoutNode(doc, z, n, xf, tc.play.items(n.id, seat));
+  return !!l?.slots.some((x) => x.index === index);
 }

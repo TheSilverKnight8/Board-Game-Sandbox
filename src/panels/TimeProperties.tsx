@@ -20,7 +20,7 @@ import {
 import { Check, CountField, Field, IdField, TextField } from '../components/fields';
 import { Segmented, Select } from '../components/ui';
 import { usePanel } from './context';
-import { Act, Actions, idProblemLocal } from './parts';
+import { Act, Actions, idProblemLocal, RulesAct } from './parts';
 
 /** The properties of a stage, a game-end condition, and the shuffle setting of nodes and node types. */
 
@@ -239,6 +239,7 @@ export function StageDetail({ id }: { id: string }) {
       )}
 
       <Actions>
+        <RulesAct id={id} />
         <Act onClick={() => op({ op: 'add-stage', parent: id })} title="A stage inside it, which takes this stage’s seat">
           <Plus className="size-3.5" /> Add a stage inside
         </Act>

@@ -5,6 +5,7 @@ import { DataTable } from './DataTable';
 import { Designer } from './Designer';
 import { Properties } from './Properties';
 import { ProjectTree } from './ProjectTree';
+import { RulesPanel } from './RulesPanel';
 
 export const PANEL_COMPONENTS: Record<PanelId, ComponentType> = {
   tree: ProjectTree,
@@ -12,4 +13,5 @@ export const PANEL_COMPONENTS: Record<PanelId, ComponentType> = {
   console: ConsolePanel,
   designer: Designer,
   table: DataTable,
+  rules: RulesPanel,
 };

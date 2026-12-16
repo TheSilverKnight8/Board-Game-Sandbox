@@ -1,10 +1,11 @@
 import { createElement } from 'react';
 import { choose, openDialog } from '../../components/dialogs';
 import { PlaytestDialog, type PlaytestAnswer } from '../../components/PlaytestDialog';
-import { act, actorOf, dropLater, endAction, endTurn, pass, startGame, stepTo, steppedBack, undoChange, type Request } from '../engine/game';
-import { EngineError, type Game, type Place } from '../engine/types';
+import { act, actorOf, answer, dropLater, endAction, endTurn, pass, setForce, startGame, stepTo, steppedBack, takeAction, undoChange, type Request } from '../engine/game';
+import { EngineError, type Force, type Game, type Place, type Value } from '../engine/types';
 import type { Viewer } from '../engine/view';
 import { app, errorText, log } from '../store';
+import { seatName } from '../engine/world';
 import { actingSeat, thingAt, type Inspect, type PlaySession } from './view';
 
 /**
@@ -40,7 +41,7 @@ export async function startPlaytest() {
     return;
   }
   for (const warning of started.warnings) log('warn', warning);
-  app.set({ play: { id: ++playId, game: started.game, world: started.world, viewer: 'all', free: false, cover: null, inspect: null, actAs: 1 } });
+  app.set({ play: { id: ++playId, game: started.game, world: started.world, viewer: 'all', free: false, cover: null, coverWhy: 'turn', inspect: null, actAs: 1, picks: [] } });
   log('ok', `Playtest started with ${answer.seats} seats and the seed ${answer.seed}. Nothing in it is saved; Stop ends it.`);
 }
 
@@ -57,16 +58,19 @@ function turnSeat(p: PlaySession, game: Game): number | null {
 }
 
 /**
- * Puts a new game in place. In a seat's view, when play moves on to another seat, the
- * board is covered until the device is passed (Caleb: a pass-the-device screen).
+ * Puts a new game in place. In a seat's view, when play moves on to another seat, or the
+ * rules ask another seat something, the board is covered until the device is passed
+ * (Caleb: a pass-the-device screen).
  */
 function setGame(game: Game, cover = true) {
   const p = session();
   if (!p) return;
-  const before = turnSeat(p, p.game);
-  const after = turnSeat(p, game);
+  const asked = game.pending?.ask.seat ?? null;
+  const before = p.game.pending?.ask.seat ?? turnSeat(p, p.game);
+  const after = asked ?? turnSeat(p, game);
   const next = cover && p.viewer !== 'all' && after !== null && after !== before && after !== p.viewer ? after : p.cover;
-  app.set({ play: { ...p, game, cover: next } });
+  const picks = game.pending && game.pending === p.game.pending ? p.picks : [];
+  app.set({ play: { ...p, game, cover: next, coverWhy: next !== p.cover ? (asked !== null ? 'ask' : 'turn') : p.coverWhy, picks } });
 }
 
 /** Acting on a step the log has stepped back to: asks first, then drops the later steps (Caleb). */
@@ -115,18 +119,55 @@ export const playRequest = (req: Request) => run((p) => act(p.world, p.game, req
 export const playEndAction = () => run((p) => endAction(p.world, p.game));
 export const playPass = () => run((p) => pass(p.world, p.game, seatOrThrow(p)));
 export const playEndTurn = () => run((p) => endTurn(p.world, p.game, seatOrThrow(p), p.free));
+/** A named action (Caleb: by hand, plus named actions): the game's own, or one on a thing or a node. */
+export const playAction = (name: string, self: Value) => run((p) => takeAction(p.world, p.game, name, self, seatOrThrow(p)));
 
-/** Takes back the last change of the action under way. */
+/** Whether the device may answer the question waiting: in a seat's view, only as the seat asked. */
+function mayAnswer(p: PlaySession): boolean {
+  return !!p.game.pending && (p.viewer === 'all' || p.viewer === p.game.pending.ask.seat);
+}
+
+/** Answers the rules' question (Caleb: on the board and a list): the choices picked, or those given. */
+export function playAnswer(picks?: number[]) {
+  const p = session();
+  if (!p?.game.pending) return;
+  if (!mayAnswer(p)) return log('warn', `The rules are asking ${seatName(p.world, p.game.pending.ask.seat)}; pass them the device.`);
+  void run((q) => answer(q.world, q.game, picks ?? q.picks));
+}
+
+/** Picks or unpicks one of the choices; with one to choose, picking it answers. */
+export function playPick(index: number) {
+  const p = session();
+  const ask = p?.game.pending?.ask;
+  if (!p || !ask || index < 0 || index >= ask.options.length) return;
+  if (!mayAnswer(p)) return log('warn', `The rules are asking ${seatName(p.world, ask.seat)}; pass them the device.`);
+  if (ask.count === 1) return playAnswer([index]);
+  const picks = p.picks.includes(index) ? p.picks.filter((i) => i !== index) : p.picks.length < ask.count ? [...p.picks, index] : p.picks;
+  update({ picks });
+}
+
+/** Queues a pick for the rules' next roll or random pick (SPEC: force a draw or roll). */
+export function playForce(force: Force) {
+  const p = session();
+  if (p) update({ game: setForce(p.game, [...p.game.force, force]) });
+}
+
+export function playClearForce() {
+  const p = session();
+  if (p) update({ game: setForce(p.game, []) });
+}
+
+/** Takes back the last change of the action under way, or the question the rules are waiting on (with what led to it). */
 export function playTakeBack() {
   const p = session();
-  if (p?.game.draft) setGame(undoChange(p.game), false);
+  if (p?.game.pending || p?.game.draft) setGame(undoChange(p.game), false);
 }
 
 /** Cmd+Z in a playtest: takes back the last change of the action under way, or else steps back through the log. */
 export function playBack() {
   const p = session();
   if (!p) return;
-  if (p.game.draft) return playTakeBack();
+  if (p.game.pending || p.game.draft) return playTakeBack();
   if (p.game.cursor > 0) setGame(stepTo(p.game, p.game.cursor - 1), false);
 }
 
@@ -139,6 +180,7 @@ export function playStep(cursor: number) {
   const p = session();
   if (!p || cursor === p.game.cursor) return;
   if (p.game.draft?.changes.length) log('info', 'The action under way was taken back.');
+  else if (p.game.pending) log('info', 'The question waiting was taken back.');
   setGame(stepTo(p.game, cursor), false);
 }
 
@@ -183,7 +225,15 @@ export type PlayAction =
   | { do: 'shuffle'; place: Place }
   | { do: 'count'; place: Place; resource: string; delta: number }
   /** A draw from a place to another: the top, one at random from a bag, or (`index`) the thing at that index, forced. */
-  | { do: 'draw'; from: Place; to: Place; index?: number };
+  | { do: 'draw'; from: Place; to: Place; index?: number }
+  /** The rules' question: one choice picked or unpicked, or the answer given. */
+  | { do: 'pick'; index: number }
+  | { do: 'answer' }
+  /** A named action, on `self` (null: the game's own). */
+  | { do: 'action'; name: string; self: Value }
+  /** The rules' next roll shows this face, or their next random pick is the inspected thing. */
+  | { do: 'force'; face?: string; thing?: boolean }
+  | { do: 'force-clear' };
 
 export function dispatchPlay(a: PlayAction) {
   const p = session();
@@ -239,5 +289,17 @@ export function dispatchPlay(a: PlayAction) {
       const forced = a.index === undefined ? undefined : (thingAt(p, a.from, a.index) ?? undefined);
       return void playRequest({ kind: 'draw', from: a.from, to: a.to, forced });
     }
+    case 'pick':
+      return playPick(a.index);
+    case 'answer':
+      return playAnswer();
+    case 'action':
+      return void playAction(a.name, a.self);
+    case 'force':
+      if (a.face !== undefined) return playForce({ face: a.face });
+      if (a.thing && p.inspect?.kind === 'thing') return playForce({ thing: p.inspect.id });
+      return;
+    case 'force-clear':
+      return playClearForce();
   }
 }

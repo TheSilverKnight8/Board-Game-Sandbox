@@ -1,4 +1,4 @@
-import { Eye, Flag, Hand, Play, RotateCcw, SkipForward, Square, Undo2 } from 'lucide-react';
+import { Eye, Flag, Hand, MessageCircleQuestion, Play, RotateCcw, SkipForward, Sparkles, Square, Undo2 } from 'lucide-react';
 import { Button, Select, cx } from '../components/ui';
 import { dispatchPlay } from '../lib/play/session';
 import type { PlayView } from '../lib/play/view';
@@ -41,8 +41,13 @@ export function PlayBar({ left, right }: { left: number; right: number }) {
             ))}
           </Select>
         )}
+        {v.actions.map((a) => (
+          <Button key={a.name} size="xs" onClick={() => dispatchPlay({ do: 'action', name: a.name, self: null })} data-testid={`play-bar-action-${a.name}`}>
+            <Sparkles className="size-3.5" /> {a.label}
+          </Button>
+        ))}
         {c.takeBack && (
-          <Button size="xs" variant="ghost" onClick={() => dispatchPlay({ do: 'take-back' })} title="Takes back the last change (Cmd+Z)">
+          <Button size="xs" variant="ghost" onClick={() => dispatchPlay({ do: 'take-back' })} title={v.ask ? 'Takes back what led to the question (Cmd+Z)' : 'Takes back the last change (Cmd+Z)'}>
             <Undo2 className="size-3.5" /> Take back
           </Button>
         )}
@@ -62,6 +67,14 @@ export function PlayBar({ left, right }: { left: number; right: number }) {
           </Button>
         )}
       </div>
+      {v.ask && (
+        <div className="chrome pointer-events-auto flex max-w-full items-center gap-2 rounded-lg border border-accent/50 bg-surface/95 px-3 py-1.5 text-[0.8125rem] shadow-card" data-testid="play-ask-bar">
+          <MessageCircleQuestion className="size-3.5 shrink-0 text-accent" />
+          <span className="truncate">
+            {v.ask.canAnswer ? `Choose ${v.ask.count === 1 ? 'one' : v.ask.count} on the board or in the properties panel.` : `Waiting for ${v.ask.seatName} to answer.`}
+          </span>
+        </div>
+      )}
       {v.draft && (
         <div className="chrome pointer-events-auto max-w-full rounded-lg border border-line bg-surface/95 px-3 py-1.5 text-[0.8125rem] shadow-card" data-testid="play-draft">
           <span className="font-medium">{v.draft.seat}’s action under way:</span> {v.draft.lines.join(' ')}
@@ -91,7 +104,7 @@ export function PlayCover() {
       <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6 text-center shadow-pop">
         <div className="mx-auto mb-3 size-4 rounded-full border border-line" style={{ background: to?.color }} />
         <h2 className="text-2xl">Pass the device to {to?.name}</h2>
-        <p className="mt-2 text-sm text-muted">It is {to?.name}’s turn. The board stays hidden until they have the device.</p>
+        <p className="mt-2 text-sm text-muted">{v.coverWhy === 'ask' ? `The rules ask ${to?.name} something.` : `It is ${to?.name}’s turn.`} The board stays hidden until they have the device.</p>
         <div className="mt-5 flex flex-col gap-2">
           <Button variant="primary" onClick={() => dispatchPlay({ do: 'cover', take: true })}>
             <Eye className="size-4" /> Show {to?.name}’s view

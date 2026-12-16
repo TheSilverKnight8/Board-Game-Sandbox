@@ -20,7 +20,7 @@ import { thingKind } from './things/view';
 import { playBack, playForward } from './play/session';
 import { ASSET_EXTENSIONS } from './things/model';
 import { baseName } from './platform';
-import { isRulesPath } from './lang/source';
+import { isRulesPath, rulesOwnerId, rulesPathFor } from './lang/source';
 
 /**
  * Board edits, undo and redo, and the library, for the store. Every edit goes through
@@ -123,6 +123,7 @@ export function edit(op: BoardOp, run?: string): boolean {
     history: run && s.history.run === run && s.history.future.length === 0 ? { ...s.history } : { past: [...s.history.past, s.board].slice(-HISTORY_LIMIT), future: [], ...(run ? { run } : {}) },
     selection: r.select ? selectAfter(op, r.select, r.doc) : prune(s.selection, r.doc),
     designer: settleDesigner(s.designer, r.doc, op),
+    rulesOpen: settleRules(s.rulesOpen, r.doc, op, r.select),
   });
   if (r.message) log(r.tone ?? 'ok', r.message);
   return true;
@@ -141,7 +142,49 @@ function travel(back: boolean) {
     history: back ? { past: rest, future: [...s.history.future, s.board] } : { past: [...s.history.past, s.board], future: rest },
     selection: prune(s.selection, doc),
     designer: settleDesigner(s.designer, doc),
+    rulesOpen: settleRules(s.rulesOpen, doc),
   });
+}
+
+/** Keeps the Rules tab on a file that exists: a renamed file is followed, also when what it is written on is renamed. */
+function settleRules(open: string | null, doc: BoardDoc, op?: BoardOp, select?: string[]): string | null {
+  if (!open || doc.rules.some((r) => r.path === open)) return open;
+  if (op?.op === 'rename-rules' && op.path === open) return select?.find(isRulesPath) ?? null;
+  if (op?.op === 'rename' && rulesOwnerId(open) === op.from) {
+    const moved = rulesPathFor(op.to);
+    if (doc.rules.some((r) => r.path === moved)) return moved;
+  }
+  return null;
+}
+
+/** Opens a rules file in the Rules tab, and selects it. */
+export function openRules(path: string) {
+  const s = app.get();
+  if (!s.board?.rules.some((r) => r.path === path)) return;
+  app.set({ rulesOpen: path, selection: { kind: 'rules', path } });
+  showPanel('rules', 300);
+}
+
+/** Opens the rules written on a stage, type, template or component, making the file when there is none. */
+export function openRulesFor(owner: string) {
+  const path = rulesPathFor(owner);
+  if (!app.get().board?.rules.some((r) => r.path === path) && !edit({ op: 'add-rules', owner })) return;
+  openRules(path);
+}
+
+/** A new file of the game's own rules. */
+export function newRulesFile() {
+  const before = new Set(app.get().board?.rules.map((r) => r.path));
+  if (!edit({ op: 'add-rules', name: 'Rules' })) return;
+  const added = app.get().board?.rules.find((r) => !before.has(r.path));
+  if (added) openRules(added.path);
+}
+
+/** Text typed in the Rules tab: one visit to a file is one undo step. */
+export function typeRules(path: string, text: string, visit: number) {
+  const f = app.get().board?.rules.find((r) => r.path === path);
+  if (!f || f.text === text) return;
+  edit({ op: 'set-rules', path, text }, `rules:${path}:${visit}`);
 }
 
 /**
@@ -199,14 +242,14 @@ export const redo = () => (app.get().play ? playForward() : travel(false));
 /** Reads the board of a project that has just opened, and reports files that could not be read. */
 export function loadBoard(project: Project) {
   const { doc, broken, warnings } = readBoard(project.files);
-  app.set({ board: doc, boardBroken: broken, history: { past: [], future: [] }, designer: settleDesigner({ template: null, face: null, preview: null }, doc) });
+  app.set({ board: doc, boardBroken: broken, history: { past: [], future: [] }, designer: settleDesigner({ template: null, face: null, preview: null }, doc), rulesOpen: null });
   for (const b of broken) log('warn', `${b.path} could not be read and is left as it is: ${b.problem}`);
   for (const w of warnings) log('warn', w);
   editor.set((e) => ({ placing: null, tool: 'select', fitRequest: e.fitRequest + 1 }));
 }
 
 export function clearBoard() {
-  app.set({ board: null, boardBroken: [], history: { past: [], future: [] }, designer: { template: null, face: null, preview: null } });
+  app.set({ board: null, boardBroken: [], history: { past: [], future: [] }, designer: { template: null, face: null, preview: null }, rulesOpen: null });
   editor.set({ placing: null, tool: 'select' });
 }
 

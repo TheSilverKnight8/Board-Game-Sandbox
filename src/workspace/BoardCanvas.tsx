@@ -17,8 +17,8 @@ import { playHit, playSource } from './canvas/play';
 import { PlayBar, PlayCover } from './PlayBar';
 import { stateFor } from '../lib/engine/view';
 import { nodeOf, placeFor } from '../lib/engine/world';
-import { parsePlace } from '../lib/engine/types';
-import { playRequest, setInspect } from '../lib/play/session';
+import { isRef, parsePlace } from '../lib/engine/types';
+import { playPick, playRequest, setInspect } from '../lib/play/session';
 import { thingAt } from '../lib/play/view';
 
 export interface Insets {
@@ -224,6 +224,26 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
     return { node, seat: seat ?? (play && nodeOf(play.world, place)?.perSeat ? 1 : null) };
   };
   const inspected: PlaySpot | null = !play?.inspect ? null : play.inspect.kind === 'place' ? spotOf(play.inspect.place) : spotOf(playState?.where[play.inspect.id]);
+  // The rules' question: where its choices are on the board, as the viewer sees it (Caleb: the choices marked on the board).
+  const choices = useMemo((): { node: string; seat: number | null; index: number | null; picked: boolean; option: number }[] => {
+    const ask = play?.game.pending?.ask;
+    if (!play || !ask || !playState) return [];
+    return ask.options.flatMap((o, option): { node: string; seat: number | null; index: number | null; picked: boolean; option: number }[] => {
+      const picked = play.picks.includes(option);
+      if (!isRef(o)) return [];
+      if (o.r === 'node') {
+        const sp = spotOf(o.place);
+        return sp ? [{ ...sp, index: null, picked, option }] : [];
+      }
+      if (o.r === 'thing') {
+        const place = playState.where[o.id];
+        const sp = spotOf(place);
+        return sp ? [{ ...sp, index: playState.places[place]?.indexOf(o.id) ?? null, picked, option }] : [];
+      }
+      return [];
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [play?.game, play?.picks, playState]);
 
   // The page point a component dragged from the project tree is at, in the canvas.
   const dragS = useMemo((): Pt | null => {
@@ -234,7 +254,7 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
 
   const overlay: Overlay = useMemo(() => {
     const cursorT = cursorS ? toTable(xf, cursorS) : null;
-    if (play) return { selected: new Set<string>(), hover: null, play: { inspected, target: act?.kind === 'play-drag' && act.moved ? act.target : null } };
+    if (play) return { selected: new Set<string>(), hover: null, play: { inspected, target: act?.kind === 'play-drag' && act.moved ? act.target : null, choices } };
     const ov: Overlay = { selected, hover: null };
     if (!board) return ov;
     if (!act && cursorS) {
@@ -263,7 +283,7 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
       ov.marker = { p: spot.pos, kind: spot.label };
     }
     return ov;
-  }, [board, act, cursorS, xf, selected, ed.tool, ed.placing, placingLayout, poly, step, snapOn, players, dragS, play, inspected?.node, inspected?.seat]);
+  }, [board, act, cursorS, xf, selected, ed.tool, ed.placing, placingLayout, poly, step, snapOn, players, dragS, play, inspected?.node, inspected?.seat, choices]);
 
   const things: ThingsContext | null = useMemo(() => {
     const doc = drawn;
@@ -485,6 +505,16 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
 
     if (play && source && playPlayers) {
       const hit = playHit(play.world.doc, xf, s, playPlayers, source);
+      // While the rules ask, a click on one of the choices picks it.
+      if (hit && choices.length) {
+        const here = choices.filter((c) => c.node === hit.node && c.seat === hit.seat);
+        const onThing = hit.kind === 'thing' && hit.index >= 0;
+        const choice = onThing ? here.find((c) => c.index === hit.index) : (here.find((c) => c.index === null) ?? (here.length === 1 ? here[0] : undefined));
+        if (choice) {
+          playPick(choice.option);
+          return;
+        }
+      }
       if (hit?.kind === 'thing' || hit?.kind === 'chip') {
         const from = { node: hit.node, seat: hit.seat };
         const items = source.items(hit.node, hit.seat);

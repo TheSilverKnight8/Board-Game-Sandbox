@@ -14,8 +14,9 @@ test('a new project opens in the workspace with its folders in the tree', async 
   for (const [key, label] of [['zones', 'Zones'], ['layouts', 'Saved layouts'], ['node-types', 'Node types'], ['channel-types', 'Channel types']]) await expect(page.getByTestId(`tree-group-${key}`)).toContainText(label);
   for (const [key, label] of [['templates', 'Templates'], ['kinds', 'Kinds'], ['resources', 'Resources'], ['assets', 'Assets']]) await expect(page.getByTestId(`tree-group-${key}`)).toContainText(label);
   await expect(page.getByTestId('tree-players')).toContainText('2–4');
-  // Templates, tables and assets show as things, not as folders; rules wait for Stage 5.
-  await expect(page.getByTestId('tree-folder-rules')).toContainText('Rules');
+  // Templates, tables, assets and rules show as what they are, not as folders.
+  await expect(page.getByTestId('tree-group-rules')).toContainText('Rules');
+  await expect(page.getByTestId('tree-folder-rules')).toHaveCount(0);
   await expect(page.getByTestId('tree-folder-templates')).toHaveCount(0);
   await expect(page.getByTestId('console')).toContainText('Created “Island Test” at /Projects/Island Test');
   await expect(page.getByTestId('board-canvas')).toBeVisible();
@@ -127,8 +128,8 @@ test('a panel dragged out of its dock floats, and docks again', async ({ page })
   await expect(page.getByTestId('floating-tree')).toBeVisible();
   await expect(page.getByTestId('panel-tree')).toHaveCount(0);
   // The floating tree still works.
-  await page.getByTestId('floating-tree').getByTestId('tree-folder-rules').click();
-  await expect(page.getByTestId('panel-properties')).toContainText('Rules (script files)');
+  await page.getByTestId('floating-tree').getByTestId('tree-project').click();
+  await expect(page.getByTestId('panel-properties')).toContainText('Measure in');
 
   await page.getByTestId('floating-tree').getByRole('button', { name: 'Dock' }).click();
   await expect(page.getByTestId('panel-tree')).toBeVisible();

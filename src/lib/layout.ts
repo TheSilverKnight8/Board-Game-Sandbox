@@ -36,6 +36,7 @@ export const PANELS: Record<PanelId, { title: string; dock: DockSide }> = {
   console: { title: 'Console and log', dock: 'bottom' },
   designer: { title: 'Component editor', dock: 'bottom' },
   table: { title: 'Data table', dock: 'bottom' },
+  rules: { title: 'Rules', dock: 'bottom' },
 };
 export const PANEL_IDS = Object.keys(PANELS) as PanelId[];
 

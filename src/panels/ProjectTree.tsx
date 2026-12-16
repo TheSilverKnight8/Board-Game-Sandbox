@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { AlertTriangle, Box, ChevronRight, Clock, FileText, Flag, Folder, FolderOpen, Image as ImageIcon, Library, Music, Plus, Spline, Square, LayoutTemplate, Type, Users } from 'lucide-react';
+import { AlertTriangle, Box, ChevronRight, Clock, FileCode2, FileText, ScrollText, Flag, Folder, FolderOpen, Image as ImageIcon, Library, Music, Plus, Spline, Square, LayoutTemplate, Type, Users } from 'lucide-react';
 import { ACTORS_LABEL, findStage } from '../lib/time/model';
 import type { Selection } from '../lib/store';
 import { dropThing, editor, useEditor } from '../lib/editorState';
@@ -19,6 +19,7 @@ function same(a: Selection, b: Selection) {
   if ('id' in a && 'id' in b) return a.id === b.id;
   if (a.kind === 'players') return true;
   if (a.kind === 'library' && b.kind === 'library') return a.file === b.file;
+  if (a.kind === 'rules' && b.kind === 'rules') return a.path === b.path;
   return a.kind === 'project';
 }
 
@@ -86,6 +87,13 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
+/** A mark on what has rules written on it (Stage 5). */
+function RulesMark({ id }: { id: string }) {
+  const { view } = usePanel();
+  if (!view.rules?.owners.includes(id)) return null;
+  return <ScrollText className="size-3 shrink-0 text-muted" aria-label="Has rules" data-testid={`rules-mark-${id}`} />;
+}
+
 function Swatch({ color }: { color: string }) {
   return <span className="size-3 shrink-0 rounded-sm border border-line" style={{ background: color }} />;
 }
@@ -110,7 +118,7 @@ export function ProjectTree() {
     });
   const open = (key: string) => !closed.has(key);
   const b = view.board;
-  const laterFolders = view.folders.filter((f) => f.key !== 'boards' && f.key !== 'types' && !THINGS_FOLDERS.has(f.key));
+  const laterFolders = view.folders.filter((f) => f.key !== 'boards' && f.key !== 'types' && f.key !== 'rules' && !THINGS_FOLDERS.has(f.key));
   const things = view.things;
 
   return (
@@ -161,6 +169,7 @@ export function ProjectTree() {
               <Row key={t.id} depth={2} selected={same(sel, { kind: 'type', id: t.id })} onClick={() => select({ kind: 'type', id: t.id })} testId={`tree-type-${t.id}`} title={t.id}>
                 <Swatch color={t.color} />
                 <span className="truncate">{t.name}</span>
+                <RulesMark id={t.id} />
                 <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums">{t.uses}</span>
               </Row>
             ))}
@@ -178,6 +187,7 @@ export function ProjectTree() {
               <Row key={t.id} depth={2} selected={same(sel, { kind: 'type', id: t.id })} onClick={() => select({ kind: 'type', id: t.id })} testId={`tree-type-${t.id}`} title={t.id}>
                 <Spline className="size-3.5 shrink-0" style={{ color: t.color }} />
                 <span className="truncate">{t.name}</span>
+                <RulesMark id={t.id} />
                 <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums">{t.uses}</span>
               </Row>
             ))}
@@ -186,6 +196,8 @@ export function ProjectTree() {
           {things && <ThingGroups open={open} toggle={toggle} />}
 
           {view.time && <TimeGroups open={open} toggle={toggle} />}
+
+          {view.rules && <RulesGroup open={open} toggle={toggle} />}
 
           {b.broken.length > 0 && (
             <Group label="Could not be read" count={b.broken.length} open={open('broken')} onToggle={() => toggle('broken')} testId="tree-group-broken">
@@ -263,6 +275,7 @@ export function ProjectTree() {
               <Row key={t.file} depth={2} selected={same(sel, { kind: 'library', file: t.file })} onClick={() => select({ kind: 'library', file: t.file })} testId={`tree-library-${t.file}`}>
                 <Spline className="size-3.5 shrink-0" style={{ color: t.color }} />
                 <span className="truncate">{t.name}</span>
+                <RulesMark id={t.id} />
               </Row>
             ))}
           </Group>
@@ -300,6 +313,7 @@ function TimeGroups({ open, toggle }: { open: (key: string) => boolean; toggle: 
             <Row key={s.id} depth={2 + s.depth} selected={same(sel, { kind: 'stage', id: s.id })} onClick={() => select({ kind: 'stage', id: s.id })} testId={`tree-stage-${s.id}`} title={`${s.id}: ${st ? ACTORS_LABEL[st.actors] : ''}`}>
               <Clock className="size-3.5 shrink-0 text-muted" />
               <span className="truncate">{s.name}</span>
+              <RulesMark id={s.id} />
               {st && (
                 <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums" title={st.runs === null ? 'Runs until the game ends' : `Runs ${st.runs === 1 ? 'once' : `${st.runs} times`}`}>
                   {st.runs === null ? '∞' : `×${st.runs}`}
@@ -328,6 +342,38 @@ function TimeGroups({ open, toggle }: { open: (key: string) => boolean; toggle: 
         ))}
       </Group>
     </>
+  );
+}
+
+/**
+ * The rules (SPEC: a project tree of zones, types, templates and rules): the game's own
+ * files, then those written on stages, types, templates and components. A file opens in
+ * the Rules tab.
+ */
+function RulesGroup({ open, toggle }: { open: (key: string) => boolean; toggle: (key: string) => void }) {
+  const { view, dispatch } = usePanel();
+  const rules = view.rules!;
+  const sel = view.selection;
+  const row = (f: (typeof rules.files)[number]) => (
+    <Row key={f.path} depth={2} selected={same(sel, { kind: 'rules', path: f.path })} onClick={() => dispatch({ type: 'open-rules', path: f.path })} testId={`tree-rules-${f.path}`} title={f.path}>
+      {f.owner ? <ScrollText className="size-3.5 shrink-0 text-muted" /> : <FileCode2 className="size-3.5 shrink-0 text-muted" />}
+      <span className="truncate">{f.name}</span>
+      {f.errors > 0 && (
+        <span className="ml-auto shrink-0 rounded bg-danger px-1 text-[0.6875rem] font-medium text-white tabular-nums" title={`${f.errors} ${f.errors === 1 ? 'error' : 'errors'}`}>
+          {f.errors}
+        </span>
+      )}
+    </Row>
+  );
+  const own = rules.files.filter((f) => !f.owner);
+  const written = rules.files.filter((f) => f.owner);
+  return (
+    <Group label="Rules" count={rules.files.length} open={open('rules')} onToggle={() => toggle('rules')} testId="tree-group-rules" action={<AddButton label="Add a rules file" onClick={() => dispatch({ type: 'new-rules' })} />}>
+      {rules.files.length === 0 && <p className="py-1 text-[0.75rem] text-muted" style={{ paddingLeft: 8 + 28 }}>What happens in play, written as rules. Add a file with +, or write rules on a stage, type or template from its properties.</p>}
+      {own.map(row)}
+      {written.length > 0 && own.length > 0 && <div className="mx-3 my-1 border-t border-line" />}
+      {written.map(row)}
+    </Group>
   );
 }
 
@@ -401,6 +447,7 @@ function ThingGroups({ open, toggle }: { open: (key: string) => boolean; toggle:
           </span>
           <Icon className="size-3.5 shrink-0 text-muted" />
           <span className="truncate">{t.name}</span>
+          <RulesMark id={t.id} />
           <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums" title={`${t.components.length} components`}>
             {t.components.length}
           </span>
@@ -417,6 +464,7 @@ function ThingGroups({ open, toggle }: { open: (key: string) => boolean; toggle:
               title={main ? `${c.id}: drag onto a node to start the game there` : c.id}
             >
               <span className="truncate">{c.name || c.id}</span>
+              <RulesMark id={c.id} />
               <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums" title={`${c.copies} in the game, ${things.placed[c.id]?.copies ?? 0} placed at the start`}>
                 ×{c.copies}
               </span>

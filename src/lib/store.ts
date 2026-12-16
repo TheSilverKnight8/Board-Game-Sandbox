@@ -13,8 +13,9 @@ import { thingsView, type ThingsView } from './things/view';
 import { timeView, type TimeView } from './time/view';
 import { playView, type PlaySession, type PlayView } from './play/view';
 import type { PlayAction } from './play/session';
+import { rulesView, type RulesView } from './lang/editorView';
 
-export type PanelId = 'tree' | 'properties' | 'console' | 'designer' | 'table';
+export type PanelId = 'tree' | 'properties' | 'console' | 'designer' | 'table' | 'rules';
 
 /**
  * What is selected: in the project tree, on the board canvas, or both. Board selections
@@ -85,6 +86,8 @@ export interface AppState {
   designer: DesignerState;
   /** The playtest running, or null (SPEC: Playtest and debug). */
   play: PlaySession | null;
+  /** The rules file open in the Rules tab, or null. */
+  rulesOpen: string | null;
 }
 
 export const app = createStore<AppState>({
@@ -100,6 +103,7 @@ export const app = createStore<AppState>({
   update: { kind: 'idle' },
   designer: { template: null, face: null, preview: null },
   play: null,
+  rulesOpen: null,
 });
 export const useApp = app.use;
 
@@ -161,6 +165,8 @@ export interface PanelView {
   detail: SelectionDetail | null;
   things: ThingsView | null;
   time: TimeView | null;
+  /** The rules files, and the one open in the Rules tab with its errors and completions (Stage 5). */
+  rules: RulesView | null;
   play: PlayView | null;
   designer: DesignerState;
   selection: Selection;
@@ -193,12 +199,20 @@ export type PanelAction =
   | { type: 'delete-thing'; id: string }
   | { type: 'add-kind' }
   | { type: 'set-players'; players: Players }
-  | { type: 'play'; action: PlayAction };
+  | { type: 'play'; action: PlayAction }
+  /** Opens a rules file in the Rules tab. */
+  | { type: 'open-rules'; path: string }
+  /** Opens the rules written on an ID, making the file when there is none. */
+  | { type: 'rules-for'; owner: string }
+  /** A new file of the game's own rules, opened in the Rules tab. */
+  | { type: 'new-rules' }
+  /** Text typed in the Rules tab; `visit` groups one visit's typing into one undo step. */
+  | { type: 'type-rules'; path: string; text: string; visit: number };
 
 let lastView: { s: AppState; view: PanelView } | null = null;
 
 /** Folders whose files the tree shows as templates, tables and assets; their other files are listed under Other files. */
-const THINGS_FOLDERS: ReadonlySet<FolderKey> = new Set(['templates', 'tables', 'assets']);
+const THINGS_FOLDERS: ReadonlySet<FolderKey> = new Set(['templates', 'tables', 'assets', 'rules']);
 
 function ownsPath(path: string, files: ReadonlyMap<string, unknown>): boolean {
   if (isBoardPath(path)) return true;
@@ -217,7 +231,8 @@ export function panelView(s: AppState = app.get()): PanelView {
     lastView.s.selection === s.selection &&
     lastView.s.console === s.console &&
     lastView.s.designer === s.designer &&
-    lastView.s.play === s.play
+    lastView.s.play === s.play &&
+    lastView.s.rulesOpen === s.rulesOpen
   )
     return lastView.view;
   const p = s.project;
@@ -240,6 +255,7 @@ export function panelView(s: AppState = app.get()): PanelView {
     detail: board?.detail ?? null,
     things,
     time: p && s.board ? timeView(s.board) : null,
+    rules: p && s.board ? rulesView(s.board, s.rulesOpen) : null,
     play: s.play ? playView(s.play) : null,
     designer: s.designer,
     selection: s.selection,

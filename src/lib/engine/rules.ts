@@ -692,6 +692,11 @@ export class Run implements Hooks {
     );
   }
 
+  /** How many of the forced picks the rules have used. */
+  get forcesUsed(): number {
+    return this.forceIndex;
+  }
+
   private nextForce(): Force | null {
     return this.force[this.forceIndex] ?? null;
   }
@@ -829,6 +834,14 @@ export class Run implements Hooks {
 
   // -------------------------------------------------------------------------------
   // Properties
+
+  /** The declared properties a value has, with their values now, in the order declared. */
+  propertiesOf(v: Ref): { name: string; value: Value }[] {
+    const out: { name: string; value: Value }[] = [];
+    for (const p of this.prog.propDecls)
+      if (!out.some((x) => x.name === p.decl.name) && this.appliesTo(p.on, v)) out.push({ name: p.decl.name, value: this.readProp(v, p.decl.name, p) });
+    return out;
+  }
 
   /** The declaration of a property that a value has, if any. */
   private propFor(v: Ref, name: string): { decl: Decl & { k: 'property' }; on: PropInfo['on']; file: SourceFile } | null {

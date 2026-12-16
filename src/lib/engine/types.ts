@@ -237,7 +237,6 @@ export interface Ask {
 /** An input stopped at an ask: the game stays as it was until it is answered and done again. */
 export interface Pending {
   input: Input;
-  force: Force[];
   /** The answers given so far, in order: the indices of the options chosen. */
   answers: number[][];
   ask: Ask;
@@ -254,6 +253,8 @@ export interface DraftItem {
   entries: Entry[];
   /** What the rules asked to happen once the action ends (end turn, pass, win, lose, end a stage or the game). */
   controls: Control[];
+  /** The forced picks queued before it, given back when it is taken back. */
+  force: Force[];
 }
 
 /** Something rules asked to happen once the event that led to it is done. */
@@ -276,6 +277,8 @@ export interface Game {
   draft: { seat: number; changes: Change[]; states: GameState[]; items: DraftItem[] } | null;
   /** An input waiting for a player to answer the rules (Stage 5). */
   pending: Pending | null;
+  /** Picks the designer forced for the rules' next rolls and random picks, used in order as they fit (SPEC: force a draw or roll). */
+  force: Force[];
 }
 
 export class EngineError extends Error {}

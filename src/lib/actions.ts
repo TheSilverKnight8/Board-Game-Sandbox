@@ -15,6 +15,10 @@ import {
   loadLibrary,
   openGenerator,
   openTemplate,
+  openRules,
+  openRulesFor,
+  newRulesFile,
+  typeRules,
   placeLayout,
   redo,
   removeFromLibrary,
@@ -277,6 +281,18 @@ export function dispatchPanelAction(action: PanelAction) {
       break;
     case 'play':
       dispatchPlay(action.action);
+      break;
+    case 'open-rules':
+      openRules(action.path);
+      break;
+    case 'rules-for':
+      openRulesFor(action.owner);
+      break;
+    case 'new-rules':
+      newRulesFile();
+      break;
+    case 'type-rules':
+      typeRules(action.path, action.text, action.visit);
       break;
     case 'set-players': {
       if (app.get().play) {

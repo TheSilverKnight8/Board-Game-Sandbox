@@ -6,7 +6,7 @@ import { startComponents } from '../things/ops';
 import { randomIndex, seedRng, shuffled } from './random';
 import { AFTER, ALL, BEFORE, CHECK, Paused, REST, RuleError, Run, same, valueWords } from './rules';
 import { actionsUsed, checkEnds, countAction, entry, frameSeat, markPassed, newMachine, recordPosition, Runaway, seatsInPlay, stageOf, turnKey, turnOver, type Machine, type Out } from './time';
-import { EngineError, parsePlace, placeOf, type Change, type Entry, type Force, type Game, type GameEvent, type GameState, type Input, type Place, type Thing, type Value } from './types';
+import { EngineError, parsePlace, placeOf, type Change, type Entry, type Force, type Game, type GameEvent, type GameState, type Input, type Place, type Ref, type Thing, type Value } from './types';
 import { applyChange, channelFor, countOf, makeWorld, misfit, nodeOf, outOfLimits, placeName, rebase, refusedBy, seatName, thingLabel, type World } from './world';
 
 /**
@@ -28,25 +28,32 @@ export function emptyState(seed: string): GameState {
   return { things: {}, places: {}, where: {}, counts: {}, rng: seedRng(seed), time: [], starts: {}, ends: {}, out: [], window: null, sealed: {}, seen: {}, last: null, over: null, props: {} };
 }
 
-/** What an input is done with: the answers given so far to the rules' questions, and the random picks forced. */
+/** What an input is done with: the answers given so far to the rules' questions. */
 export interface Opts {
   answers?: number[][];
-  force?: Force[];
 }
 
 const ANSWER_FIRST = 'The rules are waiting for an answer: answer it, or take it back.';
 
-function newRun(w: World, out: Out, opts: Opts): Run | null {
-  return w.prog ? new Run(w, w.prog, out, opts.answers ?? [], opts.force ?? []) : null;
+/** The rules' run for one input, by its log: so the input's forced picks can be counted off when it is done. */
+const runs = new WeakMap<Out, Run>();
+
+function newRun(w: World, out: Out, opts: Opts, force: readonly Force[]): Run | null {
+  if (!w.prog) return null;
+  const rt = new Run(w, w.prog, out, opts.answers ?? [], force);
+  runs.set(out, rt);
+  return rt;
 }
 
 /** Does an input; when the rules ask something it stops, and the game keeps it waiting for the answer. A rule's error refuses the input. */
 function guard(game: Game, input: Input, opts: Opts, f: (out: Out) => Game): Game {
   const out: Out = { entries: [] };
   try {
-    return f(out);
+    const next = f(out);
+    const used = runs.get(out)?.forcesUsed ?? 0;
+    return used ? { ...next, force: next.force.slice(used) } : next;
   } catch (e) {
-    if (e instanceof Paused) return { ...game, pending: { input, force: opts.force ?? [], answers: opts.answers ?? [], ask: e.ask, state: e.state, entries: out.entries.slice() } };
+    if (e instanceof Paused) return { ...game, pending: { input, answers: opts.answers ?? [], ask: e.ask, state: e.state, entries: out.entries.slice() } };
     if (e instanceof RuleError) throw new EngineError(e.message);
     throw e;
   }
@@ -114,7 +121,7 @@ export function startGame(doc: BoardDoc, players: Players, seats: number, seed: 
     }
   }
   if (shuffles.length) entries.push(entry('setup', s, null, `Shuffled at the start: ${shuffles.map((c) => placeName(w, (c as { place: string }).place)).join(', ')}.`, { changes: shuffles }));
-  const setup: Game = { seats, seed, steps: [{ entries, state: s }], cursor: 0, draft: null, pending: null };
+  const setup: Game = { seats, seed, steps: [{ entries, state: s }], cursor: 0, draft: null, pending: null, force: [] };
   return { game: begin(w, setup, opts), world: w, warnings };
 }
 
@@ -122,7 +129,7 @@ export function startGame(doc: BoardDoc, players: Players, seats: number, seed: 
 export function begin(w: World, game: Game, opts: Opts = {}): Game {
   return guard(game, { kind: 'begin' }, opts, (out) => {
     const setup = game.steps[0];
-    const rt = newRun(w, out, opts);
+    const rt = newRun(w, out, opts, game.force);
     let s = runMachine(w, setup.state, out, rt, (m) => m.start(setup.state));
     if (!s.over) s = recordPosition(w, s);
     return { ...game, steps: [{ entries: [...setup.entries, ...out.entries], state: s }], cursor: 0 };
@@ -337,15 +344,15 @@ export function act(w: World, game: Game, req: Request, as: number, free: boolea
     const draft = game.draft ?? { seat: as, changes: [], states: [baseFor(w, game, as)], items: [] };
     const s = draft.states[draft.states.length - 1];
     const { change, rng } = changeFor(w, s, req, free);
-    const rt = newRun(w, out, opts);
+    const rt = newRun(w, out, opts, game.force);
     if (!rt) {
       const next = applyChange({ ...s, rng }, change);
-      return { ...game, draft: { ...draft, changes: [...draft.changes, change], states: [...draft.states, next], items: [...draft.items, { size: 1, entries: [], controls: [] }] } };
+      return { ...game, draft: { ...draft, changes: [...draft.changes, change], states: [...draft.states, next], items: [...draft.items, { size: 1, entries: [], controls: [], force: game.force }] } };
     }
     rt.s = { ...s, rng };
     const refused = rt.hand(change, as, rulesWait(w, base, as) ? BEFORE : ALL);
     if (refused !== null) err(`Refused by the rules: ${refused}`);
-    const item = { size: rt.applied.length, entries: out.entries, controls: rt.controls };
+    const item = { size: rt.applied.length, entries: out.entries, controls: rt.controls, force: game.force };
     return {
       ...game,
       draft: { ...draft, changes: [...draft.changes, ...rt.applied.map((a) => a.change)], states: [...draft.states, ...rt.applied.map((a) => a.state)], items: [...draft.items, item] },
@@ -360,8 +367,9 @@ export function undoChange(game: Game): Game {
   if (!d) return game;
   const last = d.items[d.items.length - 1];
   const n = last?.size ?? 1;
-  if (d.items.length <= 1) return { ...game, draft: null };
-  return { ...game, draft: { ...d, changes: d.changes.slice(0, -n), states: d.states.slice(0, -n), items: d.items.slice(0, -1) } };
+  const force = last?.force ?? game.force;
+  if (d.items.length <= 1) return { ...game, draft: null, force };
+  return { ...game, force, draft: { ...d, changes: d.changes.slice(0, -n), states: d.states.slice(0, -n), items: d.items.slice(0, -1) } };
 }
 
 function eventsFor(changes: readonly Change[], seat: number | null): GameEvent[] {
@@ -456,7 +464,7 @@ export function endAction(w: World, game: Game, opts: Opts = {}): Game {
     const st = stageOf(w, f);
     const hand = d.changes.filter((c) => !c.rule);
     const ruleEntries = d.items.flatMap((i) => i.entries);
-    const rt = newRun(w, out, opts);
+    const rt = newRun(w, out, opts, game.force);
     const s = runMachine(w, base, out, rt, (m) => {
       rt?.controls.push(...d.items.flatMap((i) => i.controls));
       if (base.window) {
@@ -514,7 +522,7 @@ export function pass(w: World, game: Game, as: number, opts: Opts = {}): Game {
     if (!st || st.end.by !== 'passed') err('Passing is for a stage that ends when every seat has passed.');
   }
   return guard(game, { kind: 'pass', as }, opts, (out) => {
-    const rt = newRun(w, out, opts);
+    const rt = newRun(w, out, opts, game.force);
     const s = runMachine(w, base, out, rt, (m) => {
       let s = base;
       const ev = [{ name: 'pass', details: [{ r: 'player', seat: as } as Value] }];
@@ -573,7 +581,7 @@ export function endTurn(w: World, game: Game, as: number, free: boolean, opts: O
   if (who.seat !== as) err(`It is ${seatName(w, who.seat)}’s turn.`);
   if (!turnControls(w, g, free).endTurn) err('This stage ends turns by itself. Turn on free move to end it anyway.');
   return guard(g, { kind: 'end-turn', as, free }, opts, (out) => {
-    const rt = newRun(w, out, opts);
+    const rt = newRun(w, out, opts, g.force);
     const key = turnKey(w, base);
     const s = runMachine(w, base, out, rt, (m) => {
       m.log(base, 'end_turn', as, `${seatName(w, as)} ends the turn.`);
@@ -672,7 +680,7 @@ export function takeAction(w: World, game: Game, name: string, self: Value, as: 
   }
   if (!allowed) err(`${actionLabel(name)} cannot be taken now.`);
   return guard(game, { kind: 'action', name, self, as }, opts, (out) => {
-    const rt = newRun(w, out, opts)!;
+    const rt = newRun(w, out, opts, game.force)!;
     const note = actionNote(w, as, name, self);
     const st = stageOf(w, base.time[base.time.length - 1]);
     const others = seatsInPlay(w, base).filter((n) => n !== as);
@@ -732,7 +740,7 @@ export function answer(w: World, game: Game, picks: number[]): Game {
   const p = game.pending ?? err('Nothing is being asked.');
   const n = p.ask.count;
   if (picks.length !== n || new Set(picks).size !== n || picks.some((i) => !Number.isInteger(i) || i < 0 || i >= p.ask.options.length)) err(`Choose ${n} of the ${p.ask.options.length}.`);
-  return perform(w, { ...game, pending: null }, p.input, { answers: [...p.answers, picks], force: p.force });
+  return perform(w, { ...game, pending: null }, p.input, { answers: [...p.answers, picks] });
 }
 
 /** Moves through the log (SPEC: step backward and forward through the history log). */
@@ -743,4 +751,17 @@ export function stepTo(game: Game, cursor: number): Game {
 /** Drops the steps after the one the log is at, before playing on from there. */
 export function dropLater(game: Game): Game {
   return { ...game, steps: game.steps.slice(0, game.cursor + 1) };
+}
+
+/** Sets the picks forced for the rules' next rolls and random picks. */
+export function setForce(game: Game, force: Force[]): Game {
+  return { ...game, force };
+}
+
+/** The properties rules declared on a thing, a node, a player or the game, with their values in a state. */
+export function propertiesOf(w: World, s: GameState, v: Ref): { name: string; value: Value }[] {
+  if (!w.prog) return [];
+  const rt = new Run(w, w.prog, { entries: [] });
+  rt.s = s;
+  return rt.propertiesOf(v);
 }

@@ -29,7 +29,7 @@ import { RESOURCE_ICON } from '../components/thingIcons';
 import { cx, Segmented, Select } from '../components/ui';
 import { usePanel } from './context';
 import { FaceCanvas } from './FaceCanvas';
-import { Act, Actions, idProblemLocal, Mono, Path, Ref } from './parts';
+import { Act, Actions, idProblemLocal, Mono, Path, Ref, RulesAct } from './parts';
 import { VISIBILITY_LABEL } from './DataTable';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -311,6 +311,7 @@ function TemplateDetail({ template: t }: { template: Template }) {
         <Act onClick={() => dispatch({ type: 'open-template', id: t.id, panel: 'table' })}>
           <Table className="size-3.5" /> Data table
         </Act>
+        <RulesAct id={t.id} />
         <Act onClick={() => op({ op: 'duplicate-template', id: t.id })}>
           <Copy className="size-3.5" /> Duplicate
         </Act>
@@ -406,6 +407,7 @@ function ComponentDetail({ template: t, id }: { template: Template; id: string }
         >
           <PenTool className="size-3.5" /> Show in the editor
         </Act>
+        <RulesAct id={c.id} />
         <Act onClick={() => op({ op: 'duplicate-components', ids: [c.id] })}>
           <Copy className="size-3.5" /> Duplicate
         </Act>

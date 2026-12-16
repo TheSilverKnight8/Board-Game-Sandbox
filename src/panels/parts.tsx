@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ScrollText } from 'lucide-react';
 import { idKind, isValidId } from '../lib/project/ids';
 import type { Unit } from '../lib/board/units';
 import { LengthField } from '../components/fields';
@@ -70,5 +71,16 @@ export function XY({ x, y, unit, onCommit, labels }: { x: number; y: number; uni
       <LengthField label={labels[0]} mm={x} unit={unit} min={-1e7} onCommit={(v) => onCommit(v, y)} />
       <LengthField label={labels[1]} mm={y} unit={unit} min={-1e7} onCommit={(v) => onCommit(x, v)} />
     </div>
+  );
+}
+
+/** Opens the rules written on a stage, type, template or component, making the file when there is none. */
+export function RulesAct({ id }: { id: string }) {
+  const { view, dispatch } = usePanel();
+  const f = view.rules?.files.find((x) => x.owner === id);
+  return (
+    <Act onClick={() => dispatch({ type: 'rules-for', owner: id })} title={f ? `Opens ${f.path} in the Rules tab` : 'Writes rules on it, in a file of its own'}>
+      <ScrollText className="size-3.5" /> Rules{f?.errors ? ` (${f.errors} ${f.errors === 1 ? 'error' : 'errors'})` : ''}
+    </Act>
   );
 }

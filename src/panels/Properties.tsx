@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeftRight, Copy, Grid3x3, LayoutTemplate, Library, Link2, Plus, Trash2, Waypoints } from 'lucide-react';
+import { ArrowLeftRight, Copy, FileCode2, Grid3x3, LayoutTemplate, Library, Link2, Plus, Trash2, Waypoints } from 'lucide-react';
 import { formatBytes } from '../lib/actions';
 import { formatLength, UNIT_LABEL, type Unit } from '../lib/board/units';
 import type { BoardOp } from '../lib/board/ops';
@@ -7,7 +7,7 @@ import type { PanelView } from '../lib/store';
 import { Check, ColorField, Field, IdField, LengthField, TextField } from '../components/fields';
 import { Segmented } from '../components/ui';
 import { usePanel } from './context';
-import { Act, Actions, idProblemLocal, Mono, Path, Ref, TypeSelect, XY } from './parts';
+import { Act, Actions, idProblemLocal, Mono, Path, Ref, RulesAct, TypeSelect, XY } from './parts';
 import { AllowBlock, ElementsDetail, HoldsField, NodeStart, PerSeatField, PlayersDetail, SeatCopyDetail, ThingDetail, ZoneArtField } from './ThingProperties';
 import { GameEndDetail, ShuffleNodeField, ShuffleTypeField, StageDetail } from './TimeProperties';
 import { PlayDetail } from './PlayProperties';
@@ -276,6 +276,7 @@ function BoardDetail({ view }: { view: PanelView }) {
           {view.things && <ShuffleTypeField value={d.shuffle} onChange={(shuffle) => op({ op: 'set-type', id: d.id, shuffle })} />}
           {view.things && <AllowBlock allow={d.allow} block={d.block} onChange={(p) => op({ op: 'set-type', id: d.id, ...p })} />}
           <Actions>
+            <RulesAct id={d.id} />
             <Act danger onClick={() => dispatch({ type: 'delete-type', id: d.id })}>
               <Trash2 className="size-3.5" /> Delete
             </Act>
@@ -322,6 +323,7 @@ function BoardDetail({ view }: { view: PanelView }) {
           <Field label="Used by">{plural(d.uses, 'channel')}</Field>
           {view.things && <AllowBlock allow={d.allow} block={d.block} onChange={(p) => op({ op: 'set-type', id: d.id, ...p })} />}
           <Actions>
+            <RulesAct id={d.id} />
             <Act onClick={() => dispatch({ type: 'library-add', id: d.id })} title="Saves it as a path preset that every project can take in">
               <Library className="size-3.5" /> Copy to the library
             </Act>
@@ -434,6 +436,7 @@ export function Properties() {
   else if (sel.kind === 'players' && view.things) body = <PlayersDetail />;
   else if (sel.kind === 'stage' && view.time) body = <StageDetail id={sel.id} />;
   else if (sel.kind === 'game_end' && view.time) body = <GameEndDetail id={sel.id} />;
+  else if (sel.kind === 'rules' && view.rules) body = <RulesDetail path={sel.path} />;
   else if (sel.kind === 'project')
     body = (
       <>
@@ -496,6 +499,47 @@ export function Properties() {
   );
 }
 
+/** A rules file: its name (the game's own files), what it is written on, and its problems. */
+function RulesDetail({ path }: { path: string }) {
+  const { view, dispatch } = usePanel();
+  const f = view.rules!.files.find((x) => x.path === path);
+  if (!f) return <p className="text-sm text-muted">That is no longer in the project.</p>;
+  return (
+    <>
+      <h3 className="text-lg">Rules</h3>
+      {f.owner ? (
+        <Field label="Written on" hint="Its rules apply to it; self is it. The file is named by its ID and moves when that is renamed.">
+          {f.name}
+        </Field>
+      ) : (
+        <Field label="Name" hint="The game’s own rules. Files run in the order of their names.">
+          <TextField label="Rules file name" value={f.name} onCommit={(name) => name.trim() && dispatch({ type: 'edit', op: { op: 'rename-rules', path, name } })} />
+        </Field>
+      )}
+      <Field label="File">
+        <Path>{`${view.root}/${f.path}`}</Path>
+      </Field>
+      <Field label="Problems">
+        {f.errors + f.warnings === 0 ? (
+          'None'
+        ) : (
+          <span className={f.errors ? 'text-danger' : 'text-warn'}>
+            {[f.errors && `${f.errors} ${f.errors === 1 ? 'error' : 'errors'}`, f.warnings && `${f.warnings} ${f.warnings === 1 ? 'warning' : 'warnings'}`].filter(Boolean).join(', ')}
+          </span>
+        )}
+      </Field>
+      <Actions>
+        <Act onClick={() => dispatch({ type: 'open-rules', path })}>
+          <FileCode2 className="size-3.5" /> Open in the Rules tab
+        </Act>
+        <Act danger onClick={() => dispatch({ type: 'edit', op: { op: 'delete-rules', path } })} title="Cmd+Z brings it back">
+          <Trash2 className="size-3.5" /> Delete
+        </Act>
+      </Actions>
+    </>
+  );
+}
+
 function inspectKey(play: NonNullable<PanelView['play']>): string {
   const i = play.inspect;
   if (!i) return '';
@@ -509,6 +553,7 @@ function selectionKey(sel: PanelView['selection']): string {
   if (sel.kind === 'folder') return `folder:${sel.key}`;
   if (sel.kind === 'file') return `file:${sel.path}`;
   if (sel.kind === 'library') return `library:${sel.file}`;
+  if (sel.kind === 'rules') return `rules:${sel.path}`;
   if ('id' in sel) return `${sel.kind}:${sel.id}`;
   return sel.kind;
 }
