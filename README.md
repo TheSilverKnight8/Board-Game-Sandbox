@@ -6,9 +6,9 @@ What the sandbox does is in [`SPEC.md`](SPEC.md) (Caleb's spec). It is built in 
 
 ## Where it is
 
-Stage 3 of 11: things. Cards, pieces, tokens, dice and tiles (and kinds of your own) made from templates: a size, faces and fields, laid out in the component editor with text, images and shapes at real size, and filled from a data table, a row per component, that can be imported from CSV. Images and fonts imported as assets; resources counted on nodes, with optional limits; node types that hold things as a stack, bag, hand or spread, and allow or block kinds, components and tags. Players and their seats, zones copied for each seat, zone art, and the starting setup: components dragged onto nodes.
+Stage 4 of 11: time and playtest. Stages that hold stages (rounds, phases, turns), each saying who acts (fixed rotation, dynamic order, simultaneous, automatic, or the seat of the stage above), when a turn ends, how often it runs and whether its actions open a response window; game-end conditions and what follows them. **Playtest** runs the game in the main window with every seat at one device: drag things along channels or anywhere with free move, flip, roll, draw, shuffle and change counts, end actions and turns, see everything or one seat's view with a pass-the-device screen, inspect anything, and step back and forward through the log. A seed makes shuffles, draws and rolls repeatable, and a draw or roll can be forced. Nothing in a playtest is saved.
 
-Stage 2 built the board editor: zones on one table at their physical size, in centimetres or inches; cells of any shape, drawn by hand or generated as grids; nodes, channels and their types; saved layouts and a library. Stage 1 built the workspace, project folders with saving, packing and unpacking, and the Mac app with updates.
+Stage 3 built things: cards, pieces, tokens, dice and tiles (and kinds of your own) from templates laid out in the component editor and filled from data tables; assets; resources counted on nodes; node types that hold and allow things; players and seats, zones copied for each seat, zone art and the starting setup. Stage 2 built the board editor: zones on one table at their physical size, in centimetres or inches; cells of any shape, drawn by hand or generated as grids; nodes, channels and their types; saved layouts and a library. Stage 1 built the workspace, project folders with saving, packing and unpacking, and the Mac app with updates.
 
 ## Install
 
@@ -36,8 +36,10 @@ Checks: `npm run typecheck`, `npm run build`, `npm test` (Playwright).
 ```
 My Game/
   manifest.json      the game's name, the format version, the unit, the snapping step and the players
+  stages.json        the stages and the game-end conditions
   boards/            per zone: <zone>.json (the logical layout), <zone>.layout.json (where
-                     everything is) and <zone>.start.json (what its nodes start with);
+                     everything is) and <zone>.start.json (what its nodes start with, and
+                     whether they are shuffled);
                      saved/ holds saved layouts
   types/             node/ and channel/ types, kind/ (kinds of your own), resource/ (JSON)
   templates/         component templates (JSON)

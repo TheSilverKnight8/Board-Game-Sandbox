@@ -9,7 +9,7 @@ Macro to micro, with a test checkpoint at the end of each stage. Each stage star
 1. **Foundation:** the workspace (the board canvas behind docked windows that can float: project tree, properties, console and log); the project format (manifest, folders, JSON, CSV and script files, stable IDs that update on rename); new, open, save, pack and unpack; the Mac app, its updates and its releases; tests and workflows. **(built)**
 2. **Board:** zones, cells of any polygon, nodes on centers, edges and vertices, channels, node and channel types with fixed properties, hex and square generators, snapping, saved cell layouts and path presets, the physical and logical layouts kept apart. **(built)**
 3. **Things:** the one base object, faces, visibility and ownership, resources as counts on nodes, the component editor with templates, data tables with CSV import, assets by ID, placeholder art. **(built)**
-4. **Time and playtest:** nestable stages, actor modes, stage ends, the event system with response windows, the history log, game end and victory checks; playtest mode (every seat hotseat with pass-the-device and per-player views, inspect, step through the log, set the seed, force a draw or roll). Rules here are properties only.
+4. **Time and playtest:** nestable stages, actor modes, stage ends, the event system with response windows, the history log, game end and victory checks; playtest mode (every seat hotseat with pass-the-device and per-player views, inspect, step through the log, set the seed, force a draw or roll). Rules here are properties only. **(built)**
 5. **The language:** parser, type checker and interpreter; `on`, `before` and `after` rules; dot paths and the query syntax; ask-the-player pauses, loop cap, seeded randomness; the text editor with live errors and autocomplete; scripts on types. The keyword list comes to Caleb for approval.
 6. **Block view:** a block for every construct, toggled with text, converting both ways.
 7. **Remaining mechanics:** the graph queries (marked "proposed" in SPEC, so confirmed with Caleb first), boards changing during play, negotiation and bidding.
@@ -314,6 +314,64 @@ Keys added in Stage 3 are written only when they are set, so the files of a Stag
 
 **Not in Stage 4:** scripts (Stage 5); the graph queries, boards changing during play, negotiation and bidding (Stage 7); bots and saved games (Stage 8).
 
+### Time
+
+| Item | Choice |
+| --- | --- |
+| Stages | `stage.<name>`, a name, who acts, how many times it runs, when a turn in it ends, response windows, and the stages inside it in order. A new stage at the top goes around the seats in fixed rotation until the game ends; a new stage inside another is the seat of the stage above, once. A stage's ID comes from its name when it is made and changes only by renaming the ID. |
+| Who acts | Fixed rotation; dynamic order (the first seat moves on by one each time the stage runs again, or by track: the seats in the order of their markers along the track's nodes, first to last, a marker being a chosen component or template, or anything the seat owns); simultaneous (every seat acts, one after another; **Secret** keeps each seat's changes hidden from the others until all are done); automatic (no one: logged, and play moves on); the seat of the stage above (Caleb). A stage at the top cannot use the last. |
+| A turn ends | After a number of actions; when the player ends the turn; when every seat has passed (with an optional most actions in one turn; play goes around again, skipping seats that passed); when a node runs out (no things, or a resource count at zero; on a per-seat zone, each seat's own copy). A stage with stages inside ends when its last one ends. |
+| Runs | A number of times each time the stage above runs, or until the game ends. |
+| Response windows | A stage setting (Caleb). After End action, the action is pending and shown to every seat; the other seats in turn may respond with an action of their own, or pass; responses resolve first, then the action. |
+| Game end | `game_end.<name>`: what it looks for (a resource count reaches a value, a node holds a number of things, a stage has run a number of times, the same position comes up again, only one seat is left in play), when it is looked at (after every action, or each time a run of a chosen stage ends), and what follows (the seat concerned wins, or is out; everyone wins together, or loses together; no winner; the highest or lowest count of a resource on a per-seat node wins). |
+| Shuffled at the start | A node type can be shuffled at the start; a node can follow its type, or say shuffled or in order for itself (Caleb: a node setting). |
+
+### The playtest
+
+| Item | Choice |
+| --- | --- |
+| The engine | `src/lib/engine/`: TypeScript with no editor in it, for Stage 5's interpreter, the exported player and later online play. Every copy of every component becomes a thing of its own; every change is an entry in the log; actions are announced before and after; shuffles, draws and rolls use a generator seeded from the playtest's seed (sfc32 seeded by xmur3). A game is its seats, its seed and its steps; what a seat sees is worked out from them each time. |
+| Starting | **Playtest** in the top bar asks for the number of seats (within the game's range) and a seed (a new one each time, or typed). Nodes set to shuffle are shuffled with it, and the log says so. Nothing in a playtest is saved; **Stop** ends it and the design is as it was. |
+| Acting by hand | Drag a thing to another node (checked against channels, their direction, allow and block lists, holding and resource limits, unless **Free move** is on); drag a resource chip to move 1; in the properties panel: turn a thing to another face or turn it over, roll it, move it, draw from a node, shuffle a node, change a count. The changes add up to one action until **End action** (Caleb); **Take back** drops them. **Pass** and **End turn** where the stage allows them. |
+| Forcing | A draw or a roll can name the thing or the face instead of a random one; the log marks it as forced. |
+| Ownership | A thing moved into a seat's copy of a per-seat zone becomes that seat's; moved into a shared zone, it keeps its owner (Caleb). |
+| Seeing | Owners see their own: a seat sees the front of what it owns, even face down; other seats see the face that is up if its visibility allows, or else the back (Caleb). Face down means showing a face named Back. |
+| Views | **View** in the top bar: Everything, or one seat (Caleb: both, switchable). A seat's view shows only what that seat may know, on the board, in the inspector and in the log. When play moves to another seat while a seat's view is shown, a cover asks to pass the device. |
+| Inspect | Clicking a thing or a node shows its full state in the properties panel, with what can be done to it there. |
+| The log | The **Log** tab of the Console and log panel opens when a playtest starts: each step with its stage, its action and its changes. **Step back** and **Step forward** (or Cmd+Z and Shift+Cmd+Z), or click a step, to see the game as it was then; acting from an earlier step asks before dropping the steps after it. |
+
+### Time files
+
+| File | Holds |
+| --- | --- |
+| `stages.json` | Next to the manifest: `stages`, each with `id`, `name`, `actors` (`rotation`, `dynamic`, `simultaneous`, `automatic` or `above`), `order` (`track` when not by rotation), `track`, `marker`, `secret`, `runs` (a number or `until_game_ends`), `end` (`by`: `actions` with `count`, `choice`, `passed` with an optional `count`, or `empty` with `node` and an optional `resource`), `responses` and the `stages` inside it; and `game_end`, each with `id`, `name`, `kind`, its `node`, `resource`, `compare` (`at_least` or `at_most`), `value` or `stage` as its kind needs, `check` (`after_every_action` or a stage's ID), `outcome`, and `score_node` and `score_resource` for the highest or lowest count. Written only when there is a stage or a condition. Settings at their defaults are left out; settings that do not apply at the moment (a track while the order is by rotation) are kept, so switching back finds them. A `stages.json` that cannot be read is listed under **Could not be read**, kept as it is, and the stages cannot be changed until it is mended. |
+| `types/node/*.json` | Gain `shuffle: true` when the type is shuffled at the start. |
+| `boards/<zone>.start.json` | A node gains `shuffle` (`true` or `false`) when it says so itself rather than following its type. |
+| `manifest.json` | Format version 4. The manifest itself is the same; a version 3 project opens unchanged and is written as version 4 when next saved. |
+
+### Builder's additions in Stage 4 (not named in the spec or by Caleb; easy to remove)
+
+- **`stages.json` at the project's top level**, next to the manifest.
+- **A channel between two per-seat zones** stays inside one seat: a seat's copy connects to the same seat's copy.
+- **Things for seats that are not playing** (a per-seat zone's copies past the number of seats, or a shared zone's things owned by such a seat) are left out of the playtest, with a note in the console.
+- **A pending action is shown before it resolves**, to every seat, while a response window is open.
+- **Responses do not count** towards the responding seat's actions in a turn.
+- **No response windows in secret simultaneous stages**, and **Secret** applies only to a stage with no stages inside it.
+- **A simultaneous stage with stages inside** runs them for one seat after another.
+- **Forced draws and rolls** take no number from the generator, so the rest of the game's randomness stays as it was.
+- **A hidden thing** shows its template's back face, or a plain navy back with ? when the template has none.
+- **Bags hide what they hold** from every seat; the Everything view sees it.
+- **Conditions on a shared node** concern the seat that acted last; **ties share the win**.
+- **End turn** is offered in stages that end by the player's choice or when every seat has passed, and always under Free move.
+- **Counts with no lowest limit** may go below zero.
+- **Cmd+Z during a playtest** drops the last change of the action being made, or else steps back; Shift+Cmd+Z steps forward.
+- **When the stages go round 1,000 steps with no one acting**, the action that led there is refused with a note in the console (a guard against stages that never give anyone a turn); at the start, the playtest does not start.
+- **The pass-the-device cover** shows only when play moves to another seat while a seat's view is shown; choosing a view by hand shows none.
+- **A corner mark** on a thing whose front is shown while its back lies up: a face-down thing in its owner's view and in Everything.
+- **In the Everything view** the person at the device acts as the seat whose turn it is; with no stages, **Act as** picks the seat.
+- **The design is locked during a playtest**: edits and the players are refused with a note; the unit, snapping and the project's name can still change.
+- **The properties panel becomes the playtest's inspector** while a playtest runs.
+
 ## Questions for Caleb
 
 - **Before Stage 5:** does "keep reference games out" cover short single-rule test scripts (like the Catan robber example already in `SPEC.md`), or only full recreations?
@@ -336,3 +394,9 @@ Not checked by the tests: the Mac's trackpad gestures, the library's real folder
 `npm run typecheck`, `npm run build` and `npm test` pass: 87 Playwright tests. Besides those of Stages 1 and 2 (updated for format version 3 and the new tree), 16 check things on their own: reading and writing CSV (quotes, line breaks, separators); a project with every kind of thing written, read back and written again byte for byte; a Stage 2 project's files left unchanged; a broken template kept with its table, and a stray CSV left alone with its name taken; a bad table row named in the error, and unknown columns kept; an asset found again after its file was renamed, and an import of the same bytes skipped; renames reaching every reference, kinds renaming their components; deletes clearing references; allow and block lists, and copies adding up; resource limits; CSV import; field and face renames; a template's kind changing; the die's and card's defaults; per-seat copies; the format 2 to 3 upgrade. Eight work the new parts in a browser: laying out a card in the component editor and filling its data table, then the saved template and CSV; importing a CSV with a new column; dragging a component from the tree onto a node, held as a spread, then clicking the card to select its node, and the saved start file; a node type blocking a kind; starting resources within limits; a per-seat zone's copy dragged, turned and saved, and a node clicked on a copy; players saved in the manifest; an image imported, previewed and used as a zone's art, and deleting it asking first.
 
 Not checked by the tests: a component editor or data table in a window of its own (asking the main window for images and fonts), the Mac's file pickers for assets and CSV files, and fonts drawn from font files. The Mac build runs on GitHub for the branch.
+
+## Testing (Stage 4)
+
+`npm run typecheck`, `npm run build` and `npm test` pass: 105 Playwright tests. Besides those of Stages 1 to 3 (updated for format version 4), 13 check the engine on its own, on a made-up game: setting up a playtest from the starting setup (every copy its own thing, per-seat copies, counts, a seeded shuffle); moves along channels and their direction, free move, bags and stacks; a thing drawn into a seat's area becoming that seat's, its owner seeing its front and the others its back; turns going around, only the seat whose turn it is acting, a turn of two actions handing on; counts kept inside limits, and forced rolls and draws marked; the same seed and actions giving the same rolls, and stepping back then playing on dropping what came after; a response window, with a response that comes first making part of the action no longer fit; a secret simultaneous stage; stages inside a turn taking its seat, and a dynamic order moving the first seat on; a count reached winning, a seat out being skipped, the last seat left winning; a repeated position ending in a draw, and a round limit ending the game at its stage's end with the highest count winning; a stage that ends when every seat has passed, and stages that never let anyone act stopping; `stages.json` written and read back, renames and deletes reaching what the stages and conditions name. Five work the new parts in a browser: making stages and conditions in the project tree, setting them in properties, and the saved `stages.json`; shuffling set on a node type and on a node, and the saved files; a playtest played on the board (a drag along a channel, End action, a refused move with its reason, a resource chip dragged, turns passing, Cmd+Z taking back and stepping back, playing on after asking, edits refused while playing, Stop); seat views hiding the other seats' hands and the log's hidden entries, and the pass-the-device cover; places and things inspected in properties, a forced roll and a forced draw, and a condition ending the game.
+
+Not checked by the tests: a dynamic order by track during play (only its saving is checked), a response window worked through the board rather than the engine, the playtest from a floating panel window, and the Mac's trackpad during a playtest. The Mac build runs on GitHub for the branch.

@@ -39,13 +39,14 @@ export function seenBy(w: World, s: GameState, id: string, viewer: Viewer): Seen
   const first = template?.faces[0]?.name ?? t.face;
   const faceDown = back !== null && t.face === back && first !== back;
   const vis = c ? (c.component.visibility ?? c.template.visibility) : 'everyone';
-  const known = (face: string): SeenThing => ({ id, template: t.template, component: t.component, face, owner: t.owner, faceDown });
+  const known = (face: string, front = false): SeenThing => ({ id, template: t.template, component: t.component, face, owner: t.owner, faceDown: front });
   const hidden: SeenThing = { id: null, template: t.template, component: null, face: back, owner: t.owner, faceDown: false };
   const inBag = nodeOf(w, s.where[id])?.holds === 'bag';
-  if (viewer === 'all') return t.owner !== null && faceDown ? known(first) : known(t.face);
+  // `faceDown` is set only when the front is shown in place of the back that lies up.
+  if (viewer === 'all') return t.owner !== null && faceDown ? known(first, true) : known(t.face);
   if (inBag) return hidden;
   if (vis === 'no_one') return hidden;
-  if (t.owner === viewer) return faceDown ? known(first) : known(t.face);
+  if (t.owner === viewer) return faceDown ? known(first, true) : known(t.face);
   if (faceDown) return hidden;
   return vis === 'everyone' ? known(t.face) : hidden;
 }
