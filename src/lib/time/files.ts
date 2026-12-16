@@ -18,8 +18,9 @@ import {
 /**
  * How time is kept in the project folder: one file, `stages.json`, next to the manifest,
  * with the stage tree and the game-end conditions. It is written only when there is a
- * stage or a condition, so projects from before Stage 4 stay as they were. Keys are
- * written only where they mean something (a track only for a dynamic order by track).
+ * stage or a condition, so projects from before Stage 4 stay as they were. Settings at
+ * their defaults are left out; the rest are kept even while they do not apply (a track
+ * while the order is not by track), so switching back finds them again.
  */
 
 export const STAGES_FILE = 'stages.json';
@@ -39,20 +40,18 @@ function endJson(e: StageEnd) {
 }
 
 function stageJson(s: Stage): Record<string, unknown> {
-  const leaf = s.stages.length === 0;
-  const acts = s.actors !== 'automatic';
   return {
     id: s.id,
     name: s.name,
     actors: s.actors,
-    order: s.actors === 'dynamic' ? s.order : undefined,
-    track: s.actors === 'dynamic' && s.order === 'track' ? s.track : undefined,
-    marker: s.actors === 'dynamic' && s.order === 'track' && s.marker ? s.marker : undefined,
-    secret: s.actors === 'simultaneous' && s.secret ? true : undefined,
+    order: s.order !== 'rotate' ? s.order : undefined,
+    track: s.track.length ? s.track : undefined,
+    marker: s.marker ?? undefined,
+    secret: s.secret ? true : undefined,
     runs: s.runs === null ? 'until_game_ends' : s.runs,
-    end: leaf && acts ? endJson(s.end) : undefined,
+    end: endJson(s.end),
     responses: s.responses ? true : undefined,
-    stages: leaf ? undefined : s.stages.map(stageJson),
+    stages: s.stages.length ? s.stages.map(stageJson) : undefined,
   };
 }
 
