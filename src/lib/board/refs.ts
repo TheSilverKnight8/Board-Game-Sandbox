@@ -1,5 +1,6 @@
 import type { Rules, StartThing, Template } from '../things/model';
 import { flatStages, mapAllStages, type GameEnd } from '../time/model';
+import { dropRuleOwners, mapRuleIds } from '../lang/rename';
 import type { BoardDoc } from './model';
 
 /**
@@ -20,6 +21,8 @@ import type { BoardDoc } from './model';
  *                component or template); the node and resource that end them
  *   game ends    their own IDs; the node, resource and stage they look at, the stage
  *                they are checked at, and the node and resource whose counts are compared
+ *   rules        the IDs and names they are written with, and the files written on
+ *                stages, types, templates and components (`../lang/rename.ts`)
  */
 
 const assetIcon = (icon: string | null) => !!icon && icon.startsWith('asset.');
@@ -95,6 +98,7 @@ export function mapIds(doc: BoardDoc, r: (id: string) => string): BoardDoc {
       scoreNode: rn(g.scoreNode),
       scoreResource: rn(g.scoreResource),
     })),
+    rules: mapRuleIds(doc, r),
   };
 }
 
@@ -151,6 +155,7 @@ export function dropIds(doc: BoardDoc, gone: ReadonlySet<string>): BoardDoc {
     gameEnds: doc.gameEnds.map(
       (g): GameEnd => ({ ...g, node: or(g.node), resource: or(g.resource), stage: or(g.stage), check: or(g.check), scoreNode: or(g.scoreNode), scoreResource: or(g.scoreResource) }),
     ),
+    rules: dropRuleOwners(doc.rules, gone),
   };
 }
 

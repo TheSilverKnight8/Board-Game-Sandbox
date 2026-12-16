@@ -142,7 +142,7 @@ test('stages and game-end conditions are made in the project tree, set in proper
     ],
     game_end: [{ id: 'game_end.game_end', name: 'Game end', kind: 'stage_runs', stage: 'stage.new_stage', value: 5, check: 'after_every_action', outcome: 'draw' }],
   });
-  expect(await readJson(page, `${root}/manifest.json`)).toMatchObject({ version: 4 });
+  expect(await readJson(page, `${root}/manifest.json`)).toMatchObject({ version: 5 });
 
   // Deleting the stage clears the condition that counted it.
   await page.getByTestId('tree-stage-stage.new_stage').click();

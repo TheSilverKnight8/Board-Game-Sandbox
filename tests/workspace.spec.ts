@@ -23,7 +23,7 @@ test('a new project opens in the workspace with its folders in the tree', async 
   await expect(page.getByRole('img', { name: 'Croswell Industries', exact: true })).toBeVisible();
   expect(JSON.parse((await readFile(page, '/Projects/Island Test/manifest.json'))!)).toEqual({
     format: 'board-game-design-sandbox',
-    version: 4,
+    version: 5,
     name: 'Island Test',
     unit: 'cm',
     snap: 5,

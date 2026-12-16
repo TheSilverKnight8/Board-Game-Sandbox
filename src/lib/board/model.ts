@@ -1,5 +1,6 @@
 import { centroid, edgeMidpoint, pointInPolygon, ptKey, rectContains, rotate, type Pt, type Rect } from './geometry';
 import { flatStages, type GameEnd, type Stage } from '../time/model';
+import type { RulesSource } from '../lang/source';
 import { BUILTIN_KINDS, type Asset, type Component, type Holding, type Kind, type Limit, type Resource, type Rules, type SeatCopy, type StartThing, type Template } from '../things/model';
 
 /**
@@ -128,13 +129,15 @@ export interface BoardDoc {
   stages: Stage[];
   /** The game-end conditions (SPEC: game end and victory). */
   gameEnds: GameEnd[];
+  /** The rules files (SPEC: Rules and scripting), by path, in path order: rules/<name>.rules for the game's own, rules/<kind>/<name>.rules for those written on a stage, a type, a template or a component. */
+  rules: RulesSource[];
   /** IDs named by files that could not be read, so nothing new takes their file names. */
   reserved: string[];
   /** The stages file could not be read: it is kept as it is, and stages cannot be edited until it is mended. */
   stagesKept: boolean;
 }
 
-export const emptyBoard = (): BoardDoc => ({ zones: [], nodeTypes: [], channelTypes: [], layouts: [], kinds: [], templates: [], resources: [], assets: [], stages: [], gameEnds: [], reserved: [], stagesKept: false });
+export const emptyBoard = (): BoardDoc => ({ zones: [], nodeTypes: [], channelTypes: [], layouts: [], kinds: [], templates: [], resources: [], assets: [], stages: [], gameEnds: [], rules: [], reserved: [], stagesKept: false });
 
 export type EntityKind = 'zone' | 'cell' | 'node' | 'channel';
 

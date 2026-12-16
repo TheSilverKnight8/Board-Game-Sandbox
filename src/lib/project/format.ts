@@ -14,7 +14,7 @@ export const PROJECT_FORMAT = 'board-game-design-sandbox';
  * this and teaching `upgradeManifest` to bring older projects forward. Never break an
  * older project.
  */
-export const FORMAT_VERSION = 4;
+export const FORMAT_VERSION = 5;
 
 export const MANIFEST_FILE = 'manifest.json';
 
@@ -93,6 +93,10 @@ export function parseManifest(text: string): Manifest {
  * stages and the game-end conditions), and node types and start files may say what is
  * shuffled when a playtest starts. Older projects have none of these, so nothing changes
  * but the version.
+ * Version 5 (Stage 5): the manifest is the same; the project may hold rules files
+ * (rules/<name>.rules, and rules/<kind>/<name>.rules for rules written on a stage, a
+ * type, a template or a component). Older projects have none, so nothing changes but the
+ * version. Files in rules/ that do not end in .rules are left alone.
  */
 function upgradeManifest(obj: Record<string, unknown>, version: number): Manifest {
   const name = typeof obj.name === 'string' && obj.name.trim() !== '' ? obj.name : 'Untitled game';

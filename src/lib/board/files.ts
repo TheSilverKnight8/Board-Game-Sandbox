@@ -34,6 +34,7 @@ import {
 import { HOLDINGS, RESERVED_KIND_NAMES, componentKind, isBuiltinKind, rulesEmpty, type Holding, type SeatCopy, type Template } from '../things/model';
 import { Bad, arr, color, id, num, obj, optId, parse, point, str } from './read';
 import { STAGES_FILE, readStages, stagesJson } from '../time/files';
+import { isRulesPath } from '../lang/source';
 import { flatStages } from '../time/model';
 import { round3, type Pt } from './geometry';
 import { formatJson } from './json';
@@ -69,9 +70,10 @@ import {
  * boards/saved. Since Stage 3 the things are written here too (`../things/files.ts`), and
  * each zone may have a third file, boards/<zone>.start.json, with what its nodes hold when
  * the game starts. Since Stage 4 the stages and the game-end conditions are in
- * stages.json, next to the manifest (`../time/files.ts`). File names come from IDs. A
- * file that cannot be read is left exactly as it is, reported, and kept out of the
- * editor, so nothing is lost.
+ * stages.json, next to the manifest (`../time/files.ts`). Since Stage 5 the rules files
+ * (everything ending in .rules under rules/) are part of the document too, as text
+ * (`../lang/source.ts`). File names come from IDs. A file that cannot be read is left
+ * exactly as it is, reported, and kept out of the editor, so nothing is lost.
  */
 
 export interface BrokenFile {
@@ -97,7 +99,7 @@ const TYPE_FILE = /^types\/(node|channel)\/([^/]+)\.json$/;
  * are left alone.
  */
 export function isBoardPath(path: string): boolean {
-  return ZONE_FILE.test(path) || SAVED_FILE.test(path) || TYPE_FILE.test(path) || KIND_FILE.test(path) || RESOURCE_FILE.test(path) || TEMPLATE_FILE.test(path) || path === ASSET_INDEX || isAssetFile(path) || path === STAGES_FILE;
+  return ZONE_FILE.test(path) || SAVED_FILE.test(path) || TYPE_FILE.test(path) || KIND_FILE.test(path) || RESOURCE_FILE.test(path) || TEMPLATE_FILE.test(path) || path === ASSET_INDEX || isAssetFile(path) || path === STAGES_FILE || isRulesPath(path);
 }
 
 function ownsTable(path: string, files: ReadonlyMap<string, unknown>, wanted: ReadonlyMap<string, unknown>): boolean {
@@ -232,6 +234,7 @@ export function boardFiles(doc: BoardDoc): Map<string, string | Uint8Array> {
   for (const a of doc.assets) out.set(assetPath(a), a.data);
   const time = stagesJson(doc.stages, doc.gameEnds);
   if (time) out.set(STAGES_FILE, formatJson(time));
+  for (const r of doc.rules) out.set(r.path, r.text);
   return out;
 }
 
@@ -491,6 +494,17 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
     } catch (e) {
       broken.push({ path: STAGES_FILE, problem: problemOf(e) });
       doc.stagesKept = true;
+    }
+  }
+
+  // Rules files are text, kept exactly as written (Stage 5).
+  const strict = new TextDecoder('utf-8', { fatal: true });
+  for (const path of paths) {
+    if (!isRulesPath(path)) continue;
+    try {
+      doc.rules.push({ path, text: strict.decode(files.get(path)!) });
+    } catch {
+      broken.push({ path, problem: 'It is not text (UTF-8), so it is kept as it is.' });
     }
   }
 

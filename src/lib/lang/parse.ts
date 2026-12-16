@@ -492,7 +492,7 @@ class Parser {
     while (this.is('op', '.')) {
       this.next();
       const n = this.peek();
-      if (n.kind !== 'name') this.fail(n.kind === 'keyword' ? `${n.value} is a keyword, so it cannot name a property.` : `Expected a name after the dot, found ${describe(n)}.`);
+      if (n.kind !== 'name') this.fail(`Expected a name after the dot, found ${describe(n)}.`);
       this.next();
       e = { k: 'path', of: e, name: n.value, nameSpan: { from: n.from, to: n.to }, from: e.from, to: n.to };
     }

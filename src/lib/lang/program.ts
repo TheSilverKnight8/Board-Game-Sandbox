@@ -4,6 +4,7 @@ import { checkProgram } from './check';
 import { makeEnv, type Env, type PropInfo } from './env';
 import { LIBRARY_PATH, LIBRARY_SOURCE } from './library';
 import { parse, type Parsed } from './parse';
+import { RULES_DIR, RULES_EXT, sortRulesPaths, type RulesSource } from './source';
 import type { Problem } from './tokens';
 import type { Ty } from './types';
 
@@ -13,13 +14,7 @@ import type { Ty } from './types';
  * defines and properties they declare, in the order they run.
  */
 
-export const RULES_DIR = 'rules';
-export const RULES_EXT = '.rules';
-
-export interface RulesSource {
-  path: string;
-  text: string;
-}
+export { RULES_DIR, RULES_EXT, isRulesPath, rulesPathFor, rulesOwnerId, sortRulesPaths, type RulesSource } from './source';
 
 export type OwnerKind = 'stage' | 'node_type' | 'channel_type' | 'template' | 'component';
 
@@ -38,6 +33,8 @@ export interface SourceFile {
   /** In a folder for something that is not there (rules/stage/gone.rules): already reported, so `self` stays quiet. */
   misplaced: boolean;
   problems: Problem[];
+  /** Short names and what they stand for (p.hand is node.hand, n.coins is resource.coins), found by the checker, so renames can follow them. */
+  refs: { from: number; to: number; id: string }[];
   /** Names each declaration brings into being before a point, with their types, for completion. */
   locals: { decl: Decl; names: { name: string; ty: Ty; at: number }[] }[];
 }
@@ -60,24 +57,6 @@ export interface Program {
   rules: { file: SourceFile; decl: Decl & { k: 'rule' } }[];
   /** Whether any file has an error (a playtest then runs without rules, after saying why). */
   errors: number;
-}
-
-/** Whether a path is a rules file, and where it goes: the game's own, or on something. */
-export function isRulesPath(path: string): boolean {
-  return path.startsWith(`${RULES_DIR}/`) && path.endsWith(RULES_EXT) && path.length > RULES_DIR.length + 1 + RULES_EXT.length;
-}
-
-/** The file that holds the rules written on an ID: rules/node_type/water.rules. */
-export function rulesPathFor(id: string): string {
-  const dot = id.indexOf('.');
-  return `${RULES_DIR}/${id.slice(0, dot)}/${id.slice(dot + 1)}${RULES_EXT}`;
-}
-
-/** The ID a rules file is written on, or null for the game's own files. */
-export function rulesOwnerId(path: string): string | null {
-  const rel = path.slice(RULES_DIR.length + 1, -RULES_EXT.length);
-  const parts = rel.split('/');
-  return parts.length === 2 ? `${parts[0]}.${parts[1]}` : null;
 }
 
 function ownerOf(env: Env, path: string): { owner: Owner | null; problem: string | null } {
@@ -105,12 +84,6 @@ function ownerOf(env: Env, path: string): { owner: Owner | null; problem: string
   return { owner: null, problem: `Rules can be written on stages, node and channel types, templates and components; ${id} is none of these.` };
 }
 
-/** Run order: the game's own files first, then the files on things, each in path order. */
-export function sortRulesPaths(paths: string[]): string[] {
-  const depth = (p: string) => p.split('/').length;
-  return [...paths].sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : a > b ? 1 : 0));
-}
-
 export function compile(doc: BoardDoc, sources: readonly RulesSource[]): Program {
   const env = makeEnv(doc);
   const byPath = new Map(sources.map((s) => [s.path, s.text]));
@@ -120,7 +93,7 @@ export function compile(doc: BoardDoc, sources: readonly RulesSource[]): Program
     const { owner, problem } = path === LIBRARY_PATH ? { owner: null, problem: null } : ownerOf(env, path);
     const problems = [...parsed.problems];
     if (problem) problems.unshift({ from: 0, to: Math.max(0, text.indexOf('\n') === -1 ? text.length : text.indexOf('\n')), message: problem, severity: 'error' });
-    files.push({ path, text, parsed, owner, misplaced: !!problem, problems, locals: [] });
+    files.push({ path, text, parsed, owner, misplaced: !!problem, problems, refs: [], locals: [] });
   };
   add(LIBRARY_PATH, LIBRARY_SOURCE);
   for (const path of sortRulesPaths([...byPath.keys()])) add(path, byPath.get(path)!);

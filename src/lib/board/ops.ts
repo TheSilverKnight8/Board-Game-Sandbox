@@ -1,12 +1,13 @@
 import { idKind, idProblem } from '../project/ids';
 import { applyThingOp, THING_OPS, type ThingOp } from '../things/ops';
 import { applyTimeOp, TIME_OPS, type TimeOp } from '../time/ops';
-import { componentKind, isBuiltinKind, noRules, type Holding, type Rules } from '../things/model';
+import { componentKind, isBuiltinKind, newKindProblem, noRules, type Holding, type Rules } from '../things/model';
 import { generateGrid, type GridSpec } from './generate';
 import { add, bounds, centroid, edgeMidpoint, edgesTouch, ptKey, rectCentre, rotate, sub, type Pt, type Rect } from './geometry';
 import { Ids, OpError, nextColour, plural, type OpResult } from './opsBase';
 import { dropIds, mapIds } from './refs';
-import { NEW_KIND_RESERVED as RESERVED } from '../things/model';
+import { dropRuleOwners } from '../lang/rename';
+import { applyRulesOp, RULES_OPS, type RulesOp } from '../lang/ops';
 import {
   anchorPos,
   parseSeatCopyId,
@@ -61,7 +62,8 @@ export type BoardOp =
   | { op: 'import-layout'; layout: SavedLayout; types: (NodeType | ChannelType)[] }
   | { op: 'import-channel-type'; type: ChannelType }
   | ThingOp
-  | TimeOp;
+  | TimeOp
+  | RulesOp;
 
 export { OpError, type OpResult };
 
@@ -559,6 +561,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
           channelTypes: doc.channelTypes.filter((t) => t.id !== op.id),
           zones: doc.zones.map((z) => ({ ...z, nodes: z.nodes.map(clear), channels: z.channels.map(clear) })),
           layouts: doc.layouts.map((l) => ({ ...l, nodes: l.nodes.map(clear), channels: l.channels.map(clear) })),
+          rules: dropRuleOwners(doc.rules, new Set([op.id])),
         },
         select: [],
       };
@@ -605,6 +608,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
     default:
       if (THING_OPS.has(op.op)) return applyThingOp(doc, op as ThingOp);
       if (TIME_OPS.has(op.op)) return applyTimeOp(doc, op as TimeOp);
+      if (RULES_OPS.has(op.op)) return applyRulesOp(doc, op as RulesOp);
       throw new OpError(`Unknown edit: ${(op as { op: string }).op}.`);
   }
 }
@@ -675,7 +679,9 @@ function rename(doc: BoardDoc, from: string, to: string): OpResult {
   if (problem) throw new OpError(problem);
   const map = new Map([[from, to]]);
   if (idKind(from) === 'kind') {
-    if (isBuiltinKind(to) || RESERVED.has(componentKind(to))) throw new OpError(`${componentKind(to)} cannot be a kind's name: other IDs start with it.`);
+    if (isBuiltinKind(to)) throw new OpError(`${componentKind(to)} cannot be a kind's name: other IDs start with it.`);
+    const problem = newKindProblem(to);
+    if (problem) throw new OpError(problem);
     const oldKind = componentKind(from);
     const newKind = componentKind(to);
     for (const t of doc.templates)

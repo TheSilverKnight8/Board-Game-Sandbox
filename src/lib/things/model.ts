@@ -1,3 +1,5 @@
+import { KEYWORDS } from '../lang/tokens';
+
 /**
  * Things (SPEC: Things: pieces, cards and resources). Pieces, cards, tokens, dice and
  * tiles share one base object: a component, made from a template. The template sets the
@@ -50,6 +52,21 @@ export const RESERVED_KIND_NAMES: ReadonlySet<string> = new Set([
  * IDs start with game_end. A kind of that name from an older project still opens.
  */
 export const NEW_KIND_RESERVED: ReadonlySet<string> = new Set([...RESERVED_KIND_NAMES, 'game_end']);
+
+/**
+ * Words of the rules language (Stage 5): a kind of one of these names would make component
+ * IDs (move.x) or a type name (Number) that rules cannot write, so a new kind cannot take
+ * one. A kind of that name from an older project still opens.
+ */
+export const LANGUAGE_WORDS: ReadonlySet<string> = new Set([...KEYWORDS, 'players', 'actor', 'turn', 'game', 'number', 'text', 'yes_no', 'thing', 'list']);
+
+/** Why a new kind (or a kind being renamed) cannot have this ID, or null. */
+export function newKindProblem(kindId: string): string | null {
+  const name = componentKind(kindId);
+  if (NEW_KIND_RESERVED.has(name)) return `${name} cannot be a kind's name: other IDs start with it.`;
+  if (LANGUAGE_WORDS.has(name)) return `${name} is a word of the rules language, so a kind cannot take it.`;
+  return null;
+}
 
 /** The ID kind of a kind's components: kind.card makes card.ocean_city. */
 export const componentKind = (kindId: string) => kindId.slice(kindId.indexOf('.') + 1);

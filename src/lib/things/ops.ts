@@ -1,11 +1,12 @@
 import { indexOf, type BoardDoc, type BoardNode } from '../board/model';
 import { Ids, OpError, nextColour, plural, type OpResult } from '../board/opsBase';
 import { dropIds, mapIds } from '../board/refs';
+import { renameRuleField } from '../lang/rename';
 import { idKind, isValidId, makeId } from '../project/ids';
 import { splitTags } from './files';
 import {
   BUILTIN_KEYS,
-  NEW_KIND_RESERVED,
+  newKindProblem,
   admits,
   assetType,
   componentKind,
@@ -205,7 +206,8 @@ export function applyThingOp(doc: BoardDoc, op: ThingOp): OpResult {
     case 'add-kind': {
       const name = op.name.trim() || 'New kind';
       const id = new Ids(doc).named('kind', name);
-      check(!NEW_KIND_RESERVED.has(componentKind(id)), `${componentKind(id)} cannot be a kind's name: other IDs start with it.`);
+      const problem = newKindProblem(id);
+      check(!problem, problem ?? '');
       return { doc: { ...doc, kinds: [...doc.kinds, { id, name }] }, select: [id] };
     }
 
@@ -316,6 +318,8 @@ export function applyThingOp(doc: BoardDoc, op: ThingOp): OpResult {
         check(!BUILTIN_KEYS.has(key), `${key} is a built-in placeholder.`);
         check(!t.fields.some((f) => f.key === key), `${t.name} already has a field ${key}.`);
         const from = `{${op.key}}`;
+        // Rules that read the field follow it (Stage 5).
+        out = { ...out, rules: renameRuleField(doc, t.id, op.key, key) };
         out = withTemplate(out, t.id, (x) => ({
           ...x,
           fields: x.fields.map((f) => (f.key === op.key ? { ...f, key } : f)),

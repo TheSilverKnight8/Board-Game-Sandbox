@@ -342,6 +342,7 @@ class Checker {
       this.err(target.nameSpan, `${cap(this.d(base))} has no ${target.name}${this.hint(base, target.name)}.`);
       return;
     }
+    if (m.ref) this.file.refs.push({ ...target.nameSpan, id: m.ref });
     if (!m.settable) {
       this.err(target, m.how === 'resource' ? `Counts change by add and remove: add 1 resource.${target.name} to …` : m.how === 'field' ? `${target.name} is a field from the data table, so rules read it but cannot change it. Declare a property to keep state.` : `${target.name} cannot be set by rules.`);
       return;
@@ -487,6 +488,7 @@ class Checker {
       this.err(e.nameSpan, `${cap(this.d(base))} has no ${e.name}${this.hint(base, e.name)}.`);
       return T.any;
     }
+    if (m.ref) this.file.refs.push({ ...e.nameSpan, id: m.ref });
     return m.ty;
   }
 

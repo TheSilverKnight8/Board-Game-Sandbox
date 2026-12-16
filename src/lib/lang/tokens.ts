@@ -166,7 +166,10 @@ export function tokenize(text: string): { tokens: Token[]; problems: Problem[] }
       let j = i;
       while (j < n && /[A-Za-z0-9_]/.test(text[j])) j++;
       const word = text.slice(i, j);
-      const kind: TokKind = isKeyword(word) ? 'keyword' : /^[A-Z]/.test(word) ? 'type' : 'name';
+      // After a dot a word is always a name: stage.roll and node.end are IDs, not keywords.
+      const prev = tokens[tokens.length - 1];
+      const afterDot = prev?.kind === 'op' && prev.value === '.';
+      const kind: TokKind = /^[A-Z]/.test(word) ? 'type' : !afterDot && isKeyword(word) ? 'keyword' : 'name';
       tokens.push({ kind, value: word, from: i, to: j });
       i = j;
       continue;

@@ -20,6 +20,7 @@ import { thingKind } from './things/view';
 import { playBack, playForward } from './play/session';
 import { ASSET_EXTENSIONS } from './things/model';
 import { baseName } from './platform';
+import { isRulesPath } from './lang/source';
 
 /**
  * Board edits, undo and redo, and the library, for the store. Every edit goes through
@@ -45,6 +46,7 @@ function filesFor(p: Project, doc: BoardDoc): Map<string, Uint8Array> {
 export function selectionFor(ids: string[], doc: BoardDoc | null = app.get().board): Selection {
   if (ids.length === 0) return null;
   if (ids.length === 1) {
+    if (isRulesPath(ids[0])) return { kind: 'rules', path: ids[0] };
     const kind = idKind(ids[0]);
     if (kind === 'node_type' || kind === 'channel_type') return { kind: 'type', id: ids[0] };
     if (kind === 'layout') return { kind: 'layout', id: ids[0] };
@@ -81,6 +83,7 @@ function prune(sel: Selection, doc: BoardDoc): Selection {
   if (sel?.kind === 'thing' && !thingKind(doc, sel.id)) return null;
   if (sel?.kind === 'stage' && !index.stages.has(sel.id)) return null;
   if (sel?.kind === 'game_end' && !index.gameEnds.has(sel.id)) return null;
+  if (sel?.kind === 'rules' && !doc.rules.some((r) => r.path === sel.path)) return null;
   if (sel?.kind === 'elements') {
     const face = index.templates.get(sel.template)?.faces.find((f) => f.name === sel.face);
     const ids = sel.ids.filter((id) => face?.elements.some((e) => e.id === id));
@@ -90,8 +93,11 @@ function prune(sel: Selection, doc: BoardDoc): Selection {
   return sel;
 }
 
-/** Makes a board edit. Returns false when it could not be made (the console says why). */
-export function edit(op: BoardOp): boolean {
+/**
+ * Makes a board edit. Returns false when it could not be made (the console says why).
+ * Edits given the same `run` one after another make one undo step (typing in a rules file).
+ */
+export function edit(op: BoardOp, run?: string): boolean {
   const s = app.get();
   if (!s.project || !s.board) return false;
   if (s.play) {
@@ -114,7 +120,7 @@ export function edit(op: BoardOp): boolean {
   app.set({
     board: r.doc,
     project: { ...s.project, files: filesFor(s.project, r.doc) },
-    history: { past: [...s.history.past, s.board].slice(-HISTORY_LIMIT), future: [] },
+    history: run && s.history.run === run && s.history.future.length === 0 ? { ...s.history } : { past: [...s.history.past, s.board].slice(-HISTORY_LIMIT), future: [], ...(run ? { run } : {}) },
     selection: r.select ? selectAfter(op, r.select, r.doc) : prune(s.selection, r.doc),
     designer: settleDesigner(s.designer, r.doc, op),
   });

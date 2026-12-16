@@ -97,7 +97,12 @@ export interface Member {
   settable: boolean;
   /** Where its value comes from. */
   how: 'builtin' | 'resource' | 'seat_node' | 'field' | 'property';
+  /** What the short name stands for, so a rename can follow it: resource.coins, node.hand, or fieldRef(template, key) when one template has the field. */
+  ref?: string;
 }
+
+/** How a field is named in a member's `ref`. */
+export const fieldRef = (template: string, key: string) => `field:${template}:${key}`;
 
 /** A property declared by rules, with what it is declared on. */
 export interface PropInfo {
@@ -190,15 +195,16 @@ export function propApplies(env: Env, on: PropInfo['on'], ty: Ty): boolean {
 export function memberOf(env: Env, props: ReadonlyMap<string, PropInfo[]>, ty: Ty, name: string): Member | null {
   const b = BUILTIN_MEMBERS[ty.k]?.[name];
   if (b) return { ty: b.ty, doc: b.doc, settable: !!b.settable, how: 'builtin' };
-  if (ty.k === 'node' && env.resources.has(name)) return { ty: T.number, doc: `How many ${name} it has.`, settable: false, how: 'resource' };
-  if (ty.k === 'player' && env.seatNodes.has(name)) return { ty: T.node, doc: `The seat’s own ${name} (${env.seatNodes.get(name)}).`, settable: false, how: 'seat_node' };
+  if (ty.k === 'node' && env.resources.has(name)) return { ty: T.number, doc: `How many ${name} it has.`, settable: false, how: 'resource', ref: env.resources.get(name) };
+  if (ty.k === 'player' && env.seatNodes.has(name)) return { ty: T.node, doc: `The seat’s own ${name} (${env.seatNodes.get(name)}).`, settable: false, how: 'seat_node', ref: env.seatNodes.get(name) };
   const declared = props.get(name)?.find((p) => propApplies(env, p.on, ty));
   if (declared) return { ty: declared.ty, doc: 'A property declared by rules.', settable: true, how: 'property' };
   if (ty.k === 'thing') {
     const templates = ty.template ? [ty.template] : [...env.fields.keys()].filter((t) => ty.kind === null || env.kindOf.get(t) === ty.kind);
-    for (const t of templates) {
-      const f = env.fields.get(t)?.get(name);
-      if (f) return { ty: f, doc: `A field of ${t}.`, settable: false, how: 'field' };
+    const having = templates.filter((t) => env.fields.get(t)?.has(name));
+    if (having.length) {
+      const t = having[0];
+      return { ty: env.fields.get(t)!.get(name)!, doc: `A field of ${having.join(', ')}.`, settable: false, how: 'field', ...(having.length === 1 ? { ref: fieldRef(t, name) } : {}) };
     }
   }
   if (ty.k === 'any') return { ty: T.any, doc: '', settable: true, how: 'builtin' };

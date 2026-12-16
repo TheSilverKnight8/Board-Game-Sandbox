@@ -386,6 +386,7 @@ Keys added in Stage 3 are written only when they are set, so the files of a Stag
 | Answering an ask | On the board and a list: the choices are marked on the board and listed in a panel; click either, with Done when several are to be chosen. |
 | Split | One stage. |
 | Keywords and plan | "Approve the plan". |
+| Moves made by rules (asked while building) | No channel needed: a rule can move a thing between any two nodes. Node types' allow and block lists and resource limits still apply; moves by hand still follow channels. |
 
 ### The keywords (approved: "Approve the plan")
 
@@ -456,6 +457,15 @@ Departures from SPEC's provisional example *(builder's choices)*: library comput
 8. **Project tree:** a Rules group for the game's files (+ for a new one); **Rules** in the properties of stages, types, templates and components; a mark on what has rules.
 9. **Renames and deletes reach the rules**; a rule naming a deleted ID shows an error.
 10. **Format version 5**, then tests with made-up games, docs, version 0.5.0, and ask before merging.
+
+### Builder's additions in Stage 5
+
+- **Rules are part of the design document**, with the same undo history as everything else. While one types in a rules file, the typing goes into one undo step per visit to the file; the editor keeps its own finer undo while it has the focus.
+- **A word after a dot is always a name**, so IDs made from ordinary names work even when the name is a keyword: `stage.roll`, `stage.action`, `node.end`.
+- **New kinds cannot take a word of the language** (a keyword, `players`, `actor`, `turn`, `game`, or a built-in type's name such as `number`): a kind called Move would make component IDs (`move.x`) that rules cannot write. A kind of such a name from an older project still opens.
+- **Renames reach the rules everywhere they name something:** IDs written in full (even in a file with errors), kinds' type names (`Ship`), a seat's own node (`p.hand`), a resource count (`n.coins`), and a field (`t.cost`, when one template has that field). Text inside quotes and comments is left alone. A file written on something moves with its ID.
+- **Deleting something deletes the rules written on it**, as part of the same undoable edit. A rule elsewhere that names it shows an error.
+- **A rules file that is not text** is kept byte for byte, listed with the files that cannot be read, and left out of the editor.
 
 **Not in Stage 5:** the block view (Stage 6); graph queries such as `adjacent to`, and boards changing during play (Stage 7); bots and saved games (Stage 8); the rulebook creator (planned).
 

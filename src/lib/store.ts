@@ -35,6 +35,8 @@ export type Selection =
   | { kind: 'players' }
   | { kind: 'stage'; id: string }
   | { kind: 'game_end'; id: string }
+  /** A rules file (Stage 5). */
+  | { kind: 'rules'; path: string }
   | null;
 
 /** The template the component editor and the data table show, and the face being designed. */
@@ -66,8 +68,11 @@ export interface AppState {
   board: BoardDoc | null;
   /** Board files that could not be read: kept exactly as they are and out of the editor. */
   boardBroken: BrokenFile[];
-  /** Board edits that can be undone and redone (Caleb: undo and redo). */
-  history: { past: BoardDoc[]; future: BoardDoc[] };
+  /**
+   * Board edits that can be undone and redone (Caleb: undo and redo). `run` names a run of
+   * edits that make one step together, such as typing in one rules file.
+   */
+  history: { past: BoardDoc[]; future: BoardDoc[]; run?: string };
   /** The app's library of saved layouts and path presets. */
   library: Library;
   selection: Selection;
