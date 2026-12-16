@@ -290,6 +290,9 @@ Keys added in Stage 3 are written only when they are set, so the files of a Stag
 | Shuffling | A node setting: a node, or its type, can be shuffled at the start, with the playtest's seed, recorded in the log. |
 | Ownership | Seat zones claim it: moving a thing into a seat's copy of a zone makes that seat its owner; moving it into a shared zone keeps its owner. |
 | Split | One stage ("One stage, everything is a go"; 4a and 4b were offered). |
+| Seeing faces (asked while building) | Owners see their own: a seat always sees the front of things it owns, even face down; other seats see the face that is up if its visibility allows, else its back. A card drawn face down into a hand is readable by its holder only; flipping it face up shows it to all. |
+| More outcomes (asked while building) | Both added: an outcome that ends the game with no winner (a draw), and a condition met when only one seat is left in play. |
+| Stages inside stages (asked while building) | A fifth actor mode, the seat of the stage above: the default for a stage inside another; a stage at the top level cannot use it. |
 
 ### The plan (approved: "One stage, everything is a go")
 

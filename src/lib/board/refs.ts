@@ -1,4 +1,5 @@
 import type { Rules, StartThing, Template } from '../things/model';
+import { flatStages, mapAllStages, type GameEnd } from '../time/model';
 import type { BoardDoc } from './model';
 
 /**
@@ -15,6 +16,10 @@ import type { BoardDoc } from './model';
  *                values of image fields (asset IDs)
  *   resources    an icon that is an asset
  *   saved layouts  their nodes' and channels' types
+ *   stages       their own IDs; a dynamic order's track (nodes) and marker (a
+ *                component or template); the node and resource that end them
+ *   game ends    their own IDs; the node, resource and stage they look at, the stage
+ *                they are checked at, and the node and resource whose counts are compared
  */
 
 const assetIcon = (icon: string | null) => !!icon && icon.startsWith('asset.');
@@ -73,6 +78,23 @@ export function mapIds(doc: BoardDoc, r: (id: string) => string): BoardDoc {
     templates: doc.templates.map((t) => mapTemplate(t, r)),
     resources: doc.resources.map((x) => ({ ...x, id: r(x.id), icon: assetIcon(x.icon) ? r(x.icon!) : x.icon })),
     assets: doc.assets.map((a) => ({ ...a, id: r(a.id) })),
+    stages: mapAllStages(doc.stages, (s) => ({
+      ...s,
+      id: r(s.id),
+      track: s.track.map(r),
+      marker: rn(s.marker),
+      end: { ...s.end, node: rn(s.end.node), resource: rn(s.end.resource) },
+    })),
+    gameEnds: doc.gameEnds.map((g) => ({
+      ...g,
+      id: r(g.id),
+      node: rn(g.node),
+      resource: rn(g.resource),
+      stage: rn(g.stage),
+      check: rn(g.check),
+      scoreNode: rn(g.scoreNode),
+      scoreResource: rn(g.scoreResource),
+    })),
   };
 }
 
@@ -120,6 +142,15 @@ export function dropIds(doc: BoardDoc, gone: ReadonlySet<string>): BoardDoc {
       };
     }),
     resources: doc.resources.map((x) => (x.icon && gone.has(x.icon) ? { ...x, icon: null } : x)),
+    stages: mapAllStages(doc.stages, (s) => ({
+      ...s,
+      track: s.track.filter(keep),
+      marker: or(s.marker),
+      end: { ...s.end, node: or(s.end.node), resource: or(s.end.resource) },
+    })),
+    gameEnds: doc.gameEnds.map(
+      (g): GameEnd => ({ ...g, node: or(g.node), resource: or(g.resource), stage: or(g.stage), check: or(g.check), scoreNode: or(g.scoreNode), scoreResource: or(g.scoreResource) }),
+    ),
   };
 }
 
@@ -147,5 +178,12 @@ export function usesOf(doc: BoardDoc, id: string): number {
     for (const c of t.components) for (const k of imageFields) count(c.values[k]);
   }
   for (const r of doc.resources) count(r.icon);
+  for (const { stage } of flatStages(doc.stages)) {
+    for (const t of stage.track) count(t);
+    count(stage.marker);
+    count(stage.end.node);
+    count(stage.end.resource);
+  }
+  for (const g of doc.gameEnds) for (const v of [g.node, g.resource, g.stage, g.check, g.scoreNode, g.scoreResource]) count(v);
   return n;
 }

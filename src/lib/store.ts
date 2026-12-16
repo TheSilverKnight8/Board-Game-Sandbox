@@ -1,5 +1,6 @@
 import { boardPanelView, type BoardPanelView, type SelectionDetail } from './board/view';
 import { isBoardPath, type BrokenFile } from './board/files';
+import { STAGES_FILE } from './time/files';
 import { emptyLibrary, type Library } from './board/library';
 import type { BoardOp } from './board/ops';
 import type { BoardDoc } from './board/model';
@@ -217,7 +218,7 @@ export function panelView(s: AppState = app.get()): PanelView {
     canUndo: s.history.past.length > 0,
     canRedo: s.history.future.length > 0,
     folders: FOLDERS.map((f) => ({ ...f, files: files.filter((file) => folderOf(file.path)?.key === f.key) })),
-    others: files.filter((file) => file.path !== 'manifest.json' && (!folderOf(file.path) || (THINGS_FOLDERS.has(folderOf(file.path)!.key) && !ownsPath(file.path, p!.files)))),
+    others: files.filter((file) => file.path !== 'manifest.json' && file.path !== STAGES_FILE && (!folderOf(file.path) || (THINGS_FOLDERS.has(folderOf(file.path)!.key) && !ownsPath(file.path, p!.files)))),
     board: board?.view ?? null,
     detail: board?.detail ?? null,
     things,

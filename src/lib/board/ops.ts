@@ -1,11 +1,12 @@
 import { idKind, idProblem } from '../project/ids';
 import { applyThingOp, THING_OPS, type ThingOp } from '../things/ops';
+import { applyTimeOp, TIME_OPS, type TimeOp } from '../time/ops';
 import { componentKind, isBuiltinKind, noRules, type Holding, type Rules } from '../things/model';
 import { generateGrid, type GridSpec } from './generate';
 import { add, bounds, centroid, edgeMidpoint, edgesTouch, ptKey, rectCentre, rotate, sub, type Pt, type Rect } from './geometry';
 import { Ids, OpError, nextColour, plural, type OpResult } from './opsBase';
-import { mapIds } from './refs';
-import { RESERVED_KIND_NAMES as RESERVED } from '../things/model';
+import { dropIds, mapIds } from './refs';
+import { NEW_KIND_RESERVED as RESERVED } from '../things/model';
 import {
   anchorPos,
   parseSeatCopyId,
@@ -51,7 +52,7 @@ export type BoardOp =
   | { op: 'generate'; zone: string; spec: GridSpec }
   | { op: 'connect-touching'; ids: string[]; type?: string | null }
   | { op: 'add-type'; kind: 'node' | 'channel'; name?: string }
-  | { op: 'set-type'; id: string; name?: string; color?: string; direction?: Direction; angle?: Angle; holds?: Holding; allow?: Rules; block?: Rules }
+  | { op: 'set-type'; id: string; name?: string; color?: string; direction?: Direction; angle?: Angle; holds?: Holding; allow?: Rules; block?: Rules; shuffle?: boolean }
   | { op: 'delete-type'; id: string }
   | { op: 'save-layout'; ids: string[]; name: string }
   | { op: 'set-layout'; id: string; name: string }
@@ -59,7 +60,8 @@ export type BoardOp =
   | { op: 'place-layout'; layout: string; at: Pt; degrees: number }
   | { op: 'import-layout'; layout: SavedLayout; types: (NodeType | ChannelType)[] }
   | { op: 'import-channel-type'; type: ChannelType }
-  | ThingOp;
+  | ThingOp
+  | TimeOp;
 
 export { OpError, type OpResult };
 
@@ -69,7 +71,7 @@ export { OpError, type OpResult };
 const zoneBase = (zoneId: string) => zoneId.slice(zoneId.indexOf('.') + 1);
 
 /** A new node with nothing on it. */
-const newNode = (id: string, type: string | null, anchor: Anchor, name = ''): BoardNode => ({ id, name, type, anchor, limits: {}, things: [], resources: {} });
+const newNode = (id: string, type: string | null, anchor: Anchor, name = ''): BoardNode => ({ id, name, type, anchor, limits: {}, things: [], resources: {}, shuffle: null });
 
 const newZone = (id: string, name: string, rect: Rect): Zone => ({ id, name, rect, cells: [], nodes: [], channels: [], perSeat: false, seatCopies: [], art: null });
 
@@ -156,7 +158,7 @@ function layoutFrom(doc: BoardDoc, ids: readonly string[], id: string, name: str
     nodes: nodes.map((n) => {
       const a = n.node.anchor;
       const anchor: Anchor = a.at === 'free' ? { at: 'free', pos: sub(a.pos, centre) } : { ...a, cell: cellKey.get(a.cell)! };
-      const things = withThings ? { limits: n.node.limits, things: n.node.things, resources: n.node.resources } : {};
+      const things = withThings ? { limits: n.node.limits, things: n.node.things, resources: n.node.resources, shuffle: n.node.shuffle } : {};
       return { key: nodeKey.get(n.node.id)!, name: n.node.name, type: n.node.type, anchor, ...things };
     }),
     channels: channels.map((c, i) => ({ key: `h${i + 1}`, type: c.type, from: nodeKey.get(c.from)!, to: nodeKey.get(c.to)!, shown: c.shown })),
@@ -177,7 +179,7 @@ function placeLayout(doc: BoardDoc, layout: SavedLayout, at: Pt, degrees: number
   const nodes: BoardNode[] = layout.nodes.map((n) => {
     const a = n.anchor;
     const anchor: Anchor = a.at === 'free' ? { at: 'free', pos: place(a.pos) } : { ...a, cell: cellId.get(a.cell)! };
-    return { ...newNode(nodeId.get(n.key)!, n.type && index.nodeTypes.has(n.type) ? n.type : null, anchor, n.name), limits: n.limits ?? {}, things: n.things ?? [], resources: n.resources ?? {} };
+    return { ...newNode(nodeId.get(n.key)!, n.type && index.nodeTypes.has(n.type) ? n.type : null, anchor, n.name), limits: n.limits ?? {}, things: n.things ?? [], resources: n.resources ?? {}, shuffle: n.shuffle ?? null };
   });
   const channels: Channel[] = layout.channels
     .filter((c) => nodeId.has(c.from) && nodeId.has(c.to))
@@ -297,7 +299,10 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
           }),
       };
       next = settleChannels(next).doc;
-      return { doc: next, select: [] };
+      // Stages and game-end conditions may name nodes that went.
+      const left = indexOf(next).entities;
+      const gone = new Set([...index.entities.keys()].filter((id) => !left.has(id)));
+      return { doc: dropIds(next, gone), select: [] };
     }
 
     case 'duplicate': {
@@ -518,7 +523,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
       const ids = new Ids(doc);
       if (op.kind === 'node') {
         const name = op.name?.trim() || 'New node type';
-        const t: NodeType = { id: ids.named('node_type', name), name, color: nextColour([...doc.nodeTypes, ...doc.channelTypes]), holds: 'stack', allow: noRules(), block: noRules() };
+        const t: NodeType = { id: ids.named('node_type', name), name, color: nextColour([...doc.nodeTypes, ...doc.channelTypes]), holds: 'stack', allow: noRules(), block: noRules(), shuffle: false };
         return { doc: { ...doc, nodeTypes: [...doc.nodeTypes, t] }, select: [t.id] };
       }
       const name = op.name?.trim() || 'New channel type';
@@ -534,6 +539,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
         ...('direction' in t && op.direction !== undefined ? { direction: op.direction } : {}),
         ...('angle' in t && op.angle !== undefined ? { angle: op.angle } : {}),
         ...('holds' in t && op.holds !== undefined ? { holds: op.holds } : {}),
+        ...('shuffle' in t && op.shuffle !== undefined ? { shuffle: op.shuffle } : {}),
         ...(op.allow !== undefined ? { allow: op.allow } : {}),
         ...(op.block !== undefined ? { block: op.block } : {}),
       });
@@ -598,6 +604,7 @@ export function applyOp(doc: BoardDoc, op: BoardOp): OpResult {
 
     default:
       if (THING_OPS.has(op.op)) return applyThingOp(doc, op as ThingOp);
+      if (TIME_OPS.has(op.op)) return applyTimeOp(doc, op as TimeOp);
       throw new OpError(`Unknown edit: ${(op as { op: string }).op}.`);
   }
 }

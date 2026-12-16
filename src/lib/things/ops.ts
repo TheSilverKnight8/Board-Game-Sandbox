@@ -5,7 +5,7 @@ import { idKind, isValidId, makeId } from '../project/ids';
 import { splitTags } from './files';
 import {
   BUILTIN_KEYS,
-  RESERVED_KIND_NAMES,
+  NEW_KIND_RESERVED,
   admits,
   assetType,
   componentKind,
@@ -89,7 +89,7 @@ export type ThingOp =
   | { op: 'import-assets'; files: { name: string; data: Uint8Array }[] }
   | { op: 'delete-asset'; id: string }
   | { op: 'add-start'; node: string; thing: StartThing; seat?: number }
-  | { op: 'set-start'; node: string; things?: StartThing[]; resources?: Record<string, number> }
+  | { op: 'set-start'; node: string; things?: StartThing[]; resources?: Record<string, number>; shuffle?: boolean | null }
   | { op: 'set-limit'; node: string; resource: string; limit: Limit | null };
 
 export const THING_OPS: ReadonlySet<string> = new Set([
@@ -205,7 +205,7 @@ export function applyThingOp(doc: BoardDoc, op: ThingOp): OpResult {
     case 'add-kind': {
       const name = op.name.trim() || 'New kind';
       const id = new Ids(doc).named('kind', name);
-      check(!RESERVED_KIND_NAMES.has(componentKind(id)), `${componentKind(id)} cannot be a kind's name: other IDs start with it.`);
+      check(!NEW_KIND_RESERVED.has(componentKind(id)), `${componentKind(id)} cannot be a kind's name: other IDs start with it.`);
       return { doc: { ...doc, kinds: [...doc.kinds, { id, name }] }, select: [id] };
     }
 
@@ -610,7 +610,9 @@ export function applyThingOp(doc: BoardDoc, op: ThingOp): OpResult {
           if (lim?.max != null) check(n <= lim.max, `${n} is above this node's highest ${index.resources.get(r)!.name}, ${lim.max}.`);
         }
       }
-      return { doc: withNode(doc, op.node, (n) => ({ ...n, ...(op.things ? { things: op.things } : {}), ...(op.resources ? { resources: op.resources } : {}) })) };
+      return {
+        doc: withNode(doc, op.node, (n) => ({ ...n, ...(op.things ? { things: op.things } : {}), ...(op.resources ? { resources: op.resources } : {}), ...(op.shuffle !== undefined ? { shuffle: op.shuffle } : {}) })),
+      };
     }
 
     case 'set-limit': {

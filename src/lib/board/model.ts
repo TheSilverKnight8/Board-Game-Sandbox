@@ -1,4 +1,5 @@
 import { centroid, edgeMidpoint, pointInPolygon, ptKey, rectContains, rotate, type Pt, type Rect } from './geometry';
+import { flatStages, type GameEnd, type Stage } from '../time/model';
 import { BUILTIN_KINDS, type Asset, type Component, type Holding, type Kind, type Limit, type Resource, type Rules, type SeatCopy, type StartThing, type Template } from '../things/model';
 
 /**
@@ -55,6 +56,8 @@ export interface BoardNode {
   things: StartThing[];
   /** Its starting resource counts, by resource ID. */
   resources: Record<string, number>;
+  /** Whether its things are shuffled when a playtest starts (Caleb: a node setting); null takes its type's. */
+  shuffle: boolean | null;
 }
 
 export interface Channel {
@@ -76,6 +79,8 @@ export interface NodeType {
   /** Which things its nodes take (SPEC: which pieces it allows or blocks). */
   allow: Rules;
   block: Rules;
+  /** Whether its nodes' things are shuffled when a playtest starts (Caleb: a node, or its type). */
+  shuffle: boolean;
 }
 
 export type Direction = 'two_way' | 'one_way';
@@ -99,14 +104,15 @@ export interface SavedLayout {
   name: string;
   /** Points are relative to the layout's middle. Keys are local to the layout. */
   cells: { key: string; points: Pt[]; fill: string | null }[];
-  nodes: { key: string; name: string; type: string | null; anchor: Anchor; limits?: Record<string, Limit>; things?: StartThing[]; resources?: Record<string, number> }[];
+  nodes: { key: string; name: string; type: string | null; anchor: Anchor; limits?: Record<string, Limit>; things?: StartThing[]; resources?: Record<string, number>; shuffle?: boolean | null }[];
   channels: { key: string; type: string | null; from: string; to: string; shown: boolean }[];
 }
 
 /**
- * Everything the editor edits, with one undo history: the board, and since Stage 3 the
- * things on it (kinds, templates with their components, resources and assets). The
- * players and seats are in the manifest.
+ * Everything the editor edits, with one undo history: the board, since Stage 3 the
+ * things on it (kinds, templates with their components, resources and assets), and since
+ * Stage 4 time (the stages and the game-end conditions). The players and seats are in the
+ * manifest.
  */
 export interface BoardDoc {
   zones: Zone[];
@@ -118,11 +124,17 @@ export interface BoardDoc {
   templates: Template[];
   resources: Resource[];
   assets: Asset[];
+  /** The stage tree (SPEC: nestable stages). */
+  stages: Stage[];
+  /** The game-end conditions (SPEC: game end and victory). */
+  gameEnds: GameEnd[];
   /** IDs named by files that could not be read, so nothing new takes their file names. */
   reserved: string[];
+  /** The stages file could not be read: it is kept as it is, and stages cannot be edited until it is mended. */
+  stagesKept: boolean;
 }
 
-export const emptyBoard = (): BoardDoc => ({ zones: [], nodeTypes: [], channelTypes: [], layouts: [], kinds: [], templates: [], resources: [], assets: [], reserved: [] });
+export const emptyBoard = (): BoardDoc => ({ zones: [], nodeTypes: [], channelTypes: [], layouts: [], kinds: [], templates: [], resources: [], assets: [], stages: [], gameEnds: [], reserved: [], stagesKept: false });
 
 export type EntityKind = 'zone' | 'cell' | 'node' | 'channel';
 
@@ -142,7 +154,9 @@ export interface BoardIndex {
   components: Map<string, { template: Template; component: Component }>;
   resources: Map<string, Resource>;
   assets: Map<string, Asset>;
-  /** Every ID in use: zones, cells, nodes, channels, types, saved layouts, kinds, templates, components, resources and assets. */
+  stages: Map<string, Stage>;
+  gameEnds: Map<string, GameEnd>;
+  /** Every ID in use: zones, cells, nodes, channels, types, saved layouts, kinds, templates, components, resources, assets, stages and game-end conditions. */
   ids: Set<string>;
 }
 
@@ -165,6 +179,8 @@ export function indexOf(doc: BoardDoc): BoardIndex {
   const components = new Map(doc.templates.flatMap((template) => template.components.map((component) => [component.id, { template, component }] as const)));
   const resources = new Map(doc.resources.map((r) => [r.id, r]));
   const assets = new Map(doc.assets.map((a) => [a.id, a]));
+  const stages = new Map(flatStages(doc.stages).map((x) => [x.stage.id, x.stage]));
+  const gameEnds = new Map(doc.gameEnds.map((g) => [g.id, g]));
   const ids = new Set<string>([
     ...entities.keys(),
     ...nodeTypes.keys(),
@@ -175,9 +191,11 @@ export function indexOf(doc: BoardDoc): BoardIndex {
     ...components.keys(),
     ...resources.keys(),
     ...assets.keys(),
+    ...stages.keys(),
+    ...gameEnds.keys(),
     ...doc.reserved,
   ]);
-  const index = { entities, nodeTypes, channelTypes, kinds, templates, components, resources, assets, ids };
+  const index = { entities, nodeTypes, channelTypes, kinds, templates, components, resources, assets, stages, gameEnds, ids };
   indexes.set(doc, index);
   return index;
 }

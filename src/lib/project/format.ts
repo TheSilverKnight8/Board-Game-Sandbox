@@ -14,7 +14,7 @@ export const PROJECT_FORMAT = 'board-game-design-sandbox';
  * this and teaching `upgradeManifest` to bring older projects forward. Never break an
  * older project.
  */
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
 
 export const MANIFEST_FILE = 'manifest.json';
 
@@ -89,6 +89,10 @@ export function parseManifest(text: string): Manifest {
  * Version 2 (Stage 2): adds the unit (centimetres for older projects) and the snapping step.
  * Version 3 (Stage 3): adds the players: the lowest and highest count, and each seat's
  * name and colour (2 to 4 players for older projects).
+ * Version 4 (Stage 4): the manifest is the same; the project may hold stages.json (the
+ * stages and the game-end conditions), and node types and start files may say what is
+ * shuffled when a playtest starts. Older projects have none of these, so nothing changes
+ * but the version.
  */
 function upgradeManifest(obj: Record<string, unknown>, version: number): Manifest {
   const name = typeof obj.name === 'string' && obj.name.trim() !== '' ? obj.name : 'Untitled game';

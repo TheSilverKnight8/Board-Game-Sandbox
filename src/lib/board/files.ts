@@ -33,10 +33,13 @@ import {
 } from '../things/files';
 import { HOLDINGS, RESERVED_KIND_NAMES, componentKind, isBuiltinKind, rulesEmpty, type Holding, type SeatCopy, type Template } from '../things/model';
 import { Bad, arr, color, id, num, obj, optId, parse, point, str } from './read';
+import { STAGES_FILE, readStages, stagesJson } from '../time/files';
+import { flatStages } from '../time/model';
 import { round3, type Pt } from './geometry';
 import { formatJson } from './json';
 import {
   emptyBoard,
+  indexOf,
   nodeCells,
   type Anchor,
   type Angle,
@@ -65,8 +68,10 @@ import {
  * Types are one file each in types/node and types/channel; saved layouts are in
  * boards/saved. Since Stage 3 the things are written here too (`../things/files.ts`), and
  * each zone may have a third file, boards/<zone>.start.json, with what its nodes hold when
- * the game starts. File names come from IDs. A file that cannot be read is left exactly
- * as it is, reported, and kept out of the editor, so nothing is lost.
+ * the game starts. Since Stage 4 the stages and the game-end conditions are in
+ * stages.json, next to the manifest (`../time/files.ts`). File names come from IDs. A
+ * file that cannot be read is left exactly as it is, reported, and kept out of the
+ * editor, so nothing is lost.
  */
 
 export interface BrokenFile {
@@ -92,7 +97,7 @@ const TYPE_FILE = /^types\/(node|channel)\/([^/]+)\.json$/;
  * are left alone.
  */
 export function isBoardPath(path: string): boolean {
-  return ZONE_FILE.test(path) || SAVED_FILE.test(path) || TYPE_FILE.test(path) || KIND_FILE.test(path) || RESOURCE_FILE.test(path) || TEMPLATE_FILE.test(path) || path === ASSET_INDEX || isAssetFile(path);
+  return ZONE_FILE.test(path) || SAVED_FILE.test(path) || TYPE_FILE.test(path) || KIND_FILE.test(path) || RESOURCE_FILE.test(path) || TEMPLATE_FILE.test(path) || path === ASSET_INDEX || isAssetFile(path) || path === STAGES_FILE;
 }
 
 function ownsTable(path: string, files: ReadonlyMap<string, unknown>, wanted: ReadonlyMap<string, unknown>): boolean {
@@ -178,6 +183,7 @@ export function nodeTypeJson(t: NodeType) {
     holds: t.holds === 'stack' ? undefined : t.holds,
     allow: rulesEmpty(t.allow) ? undefined : rulesJson(t.allow),
     block: rulesEmpty(t.block) ? undefined : rulesJson(t.block),
+    shuffle: t.shuffle ? true : undefined,
   };
 }
 
@@ -224,6 +230,8 @@ export function boardFiles(doc: BoardDoc): Map<string, string | Uint8Array> {
   }
   if (doc.assets.length) out.set(ASSET_INDEX, formatJson(assetIndexJson(doc.assets)));
   for (const a of doc.assets) out.set(assetPath(a), a.data);
+  const time = stagesJson(doc.stages, doc.gameEnds);
+  if (time) out.set(STAGES_FILE, formatJson(time));
   return out;
 }
 
@@ -309,7 +317,7 @@ function readZone(logicalText: string, layoutText: string): Zone {
     const nid = id(o.id, 'node', 'A node ID');
     const anchor = anchors.get(nid);
     if (!anchor) throw new Bad(`${nid} has no placement in the layout file.`);
-    return { id: nid, name: str(o.name ?? '', `${nid} name`), type: optId(o.type, 'node_type', `${nid} type`), anchor, limits: readLimits(o.limits, `${nid} limits`), things: [], resources: {} };
+    return { id: nid, name: str(o.name ?? '', `${nid} name`), type: optId(o.type, 'node_type', `${nid} type`), anchor, limits: readLimits(o.limits, `${nid} limits`), things: [], resources: {}, shuffle: null };
   });
 
   const shown = new Map<string, boolean>();
@@ -342,7 +350,7 @@ export function readNodeType(text: string): NodeType {
   const tid = id(o.id, 'node_type', 'The type ID');
   const holds = (o.holds ?? 'stack') as Holding;
   if (!HOLDINGS.includes(holds)) throw new Bad(`How it holds things (${String(holds)}) is not stack, bag, hand or spread.`);
-  return { id: tid, name: str(o.name ?? '', 'The name'), color: color(o.color ?? '#8a8f98', 'The colour'), holds, allow: readRules(o.allow, 'Allow'), block: readRules(o.block, 'Block') };
+  return { id: tid, name: str(o.name ?? '', 'The name'), color: color(o.color ?? '#8a8f98', 'The colour'), holds, allow: readRules(o.allow, 'Allow'), block: readRules(o.block, 'Block'), shuffle: o.shuffle === true };
 }
 
 const DIRECTIONS: Direction[] = ['two_way', 'one_way'];
@@ -413,7 +421,7 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
         }
         zone.nodes = zone.nodes.map((n) => {
           const s = start.nodes.get(n.id);
-          return s ? { ...n, things: s.things, resources: s.resources } : n;
+          return s ? { ...n, things: s.things, resources: s.resources, shuffle: s.shuffle } : n;
         });
       }
       doc.zones.push(zone);
@@ -475,6 +483,17 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
     return m && !files.has(`templates/${m[1]}.json`);
   });
 
+  if (files.has(STAGES_FILE)) {
+    try {
+      const t = readStages(text(STAGES_FILE));
+      doc.stages = t.stages;
+      doc.gameEnds = t.gameEnds;
+    } catch (e) {
+      broken.push({ path: STAGES_FILE, problem: problemOf(e) });
+      doc.stagesKept = true;
+    }
+  }
+
   let missingAssets: string[] = [];
   try {
     const a = readAssets(files, files.has(ASSET_INDEX) ? text(ASSET_INDEX) : null);
@@ -529,6 +548,15 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
     if (clash) warnings.push(clash);
     return !clash;
   });
+  if (doc.stages.length || doc.gameEnds.length) {
+    const clash = [...flatStages(doc.stages).map((x) => x.stage.id), ...doc.gameEnds.map((g) => g.id)].map((eid) => claim(eid, STAGES_FILE)).find(Boolean);
+    if (clash) {
+      broken.push({ path: STAGES_FILE, problem: clash });
+      doc.stages = [];
+      doc.gameEnds = [];
+      doc.stagesKept = true;
+    }
+  }
   doc.reserved = [...new Set([...broken.map((b) => reservedId(b.path)), ...strayTables.map(reservedId), ...missingAssets].filter((x): x is string => !!x))];
 
   // A file whose name does not match its ID is read, and gets the right name when the board is next written.
@@ -542,8 +570,37 @@ export function readBoard(files: ReadonlyMap<string, Uint8Array>): BoardLoad {
     }
     for (const n of z.nodes) if (n.type && !nodeTypeIds.has(n.type)) warnings.push(`${n.id} has the type ${n.type}, which is not in the project.`);
   }
-  warnings.push(...thingWarnings(doc));
+  warnings.push(...thingWarnings(doc), ...timeWarnings(doc));
   return { doc, broken, warnings };
+}
+
+/** References from the stages and the game-end conditions to what is not in the project. */
+export function timeWarnings(doc: BoardDoc): string[] {
+  const out: string[] = [];
+  const index = indexOf(doc);
+  const node = (owner: string, v: string | null) => {
+    if (v && index.entities.get(v)?.kind !== 'node') out.push(`${owner} names ${v}, which is not a node in the project.`);
+  };
+  const resource = (owner: string, v: string | null) => {
+    if (v && !index.resources.has(v)) out.push(`${owner} counts ${v}, which is not in the project.`);
+  };
+  for (const { stage } of flatStages(doc.stages)) {
+    if (stage.actors === 'dynamic' && stage.order === 'track') {
+      for (const n of stage.track) node(stage.id, n);
+      if (stage.marker && !index.components.has(stage.marker) && !index.templates.has(stage.marker)) out.push(`${stage.id} is marked by ${stage.marker}, which is not in the project.`);
+    }
+    if (stage.end.by === 'empty') {
+      node(stage.id, stage.end.node);
+      resource(stage.id, stage.end.resource);
+    }
+  }
+  for (const g of doc.gameEnds) {
+    node(g.id, g.node);
+    resource(g.id, g.resource);
+    node(g.id, g.scoreNode);
+    resource(g.id, g.scoreResource);
+  }
+  return [...new Set(out)];
 }
 
 /** References from things and the starting setup to what is not in the project. */

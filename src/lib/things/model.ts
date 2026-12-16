@@ -45,6 +45,12 @@ export const RESERVED_KIND_NAMES: ReadonlySet<string> = new Set([
   'player', 'seat', 'stage', 'rule', 'tag', 'field', 'face', 'table', 'element', 'library',
 ]);
 
+/**
+ * Names a new kind cannot take since Stage 4, besides those above: game-end conditions'
+ * IDs start with game_end. A kind of that name from an older project still opens.
+ */
+export const NEW_KIND_RESERVED: ReadonlySet<string> = new Set([...RESERVED_KIND_NAMES, 'game_end']);
+
 /** The ID kind of a kind's components: kind.card makes card.ocean_city. */
 export const componentKind = (kindId: string) => kindId.slice(kindId.indexOf('.') + 1);
 

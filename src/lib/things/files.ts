@@ -153,13 +153,15 @@ export function limitsJson(limits: Record<string, Limit>) {
 }
 
 /** What a zone's nodes hold at the start, or null when they hold nothing. */
-export function startJson(zone: { id: string; nodes: { id: string; things: StartThing[]; resources: Record<string, number> }[] }) {
+export function startJson(zone: { id: string; nodes: { id: string; things: StartThing[]; resources: Record<string, number>; shuffle: boolean | null }[] }) {
   const nodes = zone.nodes
-    .filter((n) => n.things.length || Object.keys(n.resources).length)
+    .filter((n) => n.things.length || Object.keys(n.resources).length || n.shuffle !== null)
     .map((n) => {
       const out: Record<string, unknown> = { node: n.id };
       if (n.things.length) out.things = n.things.map(thingJson);
       if (Object.keys(n.resources).length) out.resources = n.resources;
+      // Since Stage 4: shuffled when a playtest starts, or not, whatever its type says.
+      if (n.shuffle !== null) out.shuffle = n.shuffle;
       return out;
     });
   return nodes.length ? { zone: zone.id, nodes } : null;
@@ -373,13 +375,13 @@ export function readLimits(v: unknown, what: string): Record<string, Limit> {
 
 export interface StartRead {
   zone: string;
-  nodes: Map<string, { things: StartThing[]; resources: Record<string, number> }>;
+  nodes: Map<string, { things: StartThing[]; resources: Record<string, number>; shuffle: boolean | null }>;
 }
 
 export function readStart(text: string): StartRead {
   const o = obj(parse(text), 'The file');
   const zone = id(o.zone, 'zone', 'The zone');
-  const nodes = new Map<string, { things: StartThing[]; resources: Record<string, number> }>();
+  const nodes = new Map<string, { things: StartThing[]; resources: Record<string, number>; shuffle: boolean | null }>();
   for (const v of arr(o.nodes ?? [], 'The nodes')) {
     const n = obj(v, 'A node');
     const nid = id(n.node, 'node', 'A node ID');
@@ -401,7 +403,8 @@ export function readStart(text: string): StartRead {
       if (!isValidId(rid) || idKind(rid) !== 'resource') throw new Bad(`${nid} has ${rid}, which is not a resource ID.`);
       resources[rid] = num(c, `${nid} ${rid}`);
     }
-    nodes.set(nid, { things, resources });
+    if (n.shuffle !== undefined && typeof n.shuffle !== 'boolean') throw new Bad(`${nid} shuffle is not true or false.`);
+    nodes.set(nid, { things, resources, shuffle: typeof n.shuffle === 'boolean' ? n.shuffle : null });
   }
   return { zone, nodes };
 }
