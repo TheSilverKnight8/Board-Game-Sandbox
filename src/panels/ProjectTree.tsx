@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { AlertTriangle, Box, ChevronRight, FileText, Folder, FolderOpen, Image as ImageIcon, Library, Music, Plus, Spline, Square, LayoutTemplate, Type, Users } from 'lucide-react';
+import { AlertTriangle, Box, ChevronRight, Clock, FileText, Flag, Folder, FolderOpen, Image as ImageIcon, Library, Music, Plus, Spline, Square, LayoutTemplate, Type, Users } from 'lucide-react';
+import { ACTORS_LABEL, findStage } from '../lib/time/model';
 import type { Selection } from '../lib/store';
 import { dropThing, editor, useEditor } from '../lib/editorState';
 import type { Component, Template } from '../lib/things/model';
@@ -15,7 +16,7 @@ function same(a: Selection, b: Selection) {
   if (a.kind === 'folder' && b.kind === 'folder') return a.key === b.key;
   if (a.kind === 'file' && b.kind === 'file') return a.path === b.path;
   if (a.kind === 'board' && b.kind === 'board') return a.ids.length === 1 && b.ids.length === 1 && a.ids[0] === b.ids[0];
-  if ((a.kind === 'type' && b.kind === 'type') || (a.kind === 'layout' && b.kind === 'layout') || (a.kind === 'thing' && b.kind === 'thing')) return a.id === b.id;
+  if ('id' in a && 'id' in b) return a.id === b.id;
   if (a.kind === 'players') return true;
   if (a.kind === 'library' && b.kind === 'library') return a.file === b.file;
   return a.kind === 'project';
@@ -184,6 +185,8 @@ export function ProjectTree() {
 
           {things && <ThingGroups open={open} toggle={toggle} />}
 
+          {view.time && <TimeGroups open={open} toggle={toggle} />}
+
           {b.broken.length > 0 && (
             <Group label="Could not be read" count={b.broken.length} open={open('broken')} onToggle={() => toggle('broken')} testId="tree-group-broken">
               {b.broken.map((f) => (
@@ -266,6 +269,65 @@ export function ProjectTree() {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * The stages, nested as they run, and the game-end conditions (SPEC: Turn and phase
+ * structure; Game end and victory). Their settings are in the properties panel.
+ */
+function TimeGroups({ open, toggle }: { open: (key: string) => boolean; toggle: (key: string) => void }) {
+  const { view, dispatch } = usePanel();
+  const time = view.time!;
+  const sel = view.selection;
+  const select = (selection: Selection) => dispatch({ type: 'select', selection });
+  const kept = time.kept && <p className="py-1 text-[0.75rem] text-accent" style={{ paddingLeft: 8 + 28 }}>stages.json could not be read, so it is kept as it is.</p>;
+  return (
+    <>
+      <Group
+        label="Stages"
+        count={time.list.length}
+        open={open('stages')}
+        onToggle={() => toggle('stages')}
+        testId="tree-group-stages"
+        action={!time.kept && <AddButton label="Add a stage" onClick={() => dispatch({ type: 'edit', op: { op: 'add-stage', parent: null } })} />}
+      >
+        {kept}
+        {time.list.length === 0 && !time.kept && <p className="py-1 text-[0.75rem] text-muted" style={{ paddingLeft: 8 + 28 }}>Rounds, phases, turns: how play goes around. Add one with +; stages go inside others.</p>}
+        {time.list.map((s) => {
+          const st = findStage(time.stages, s.id);
+          return (
+            <Row key={s.id} depth={2 + s.depth} selected={same(sel, { kind: 'stage', id: s.id })} onClick={() => select({ kind: 'stage', id: s.id })} testId={`tree-stage-${s.id}`} title={`${s.id}: ${st ? ACTORS_LABEL[st.actors] : ''}`}>
+              <Clock className="size-3.5 shrink-0 text-muted" />
+              <span className="truncate">{s.name}</span>
+              {st && (
+                <span className="ml-auto shrink-0 text-[0.75rem] text-muted tabular-nums" title={st.runs === null ? 'Runs until the game ends' : `Runs ${st.runs === 1 ? 'once' : `${st.runs} times`}`}>
+                  {st.runs === null ? '∞' : `×${st.runs}`}
+                </span>
+              )}
+            </Row>
+          );
+        })}
+      </Group>
+
+      <Group
+        label="Game end"
+        count={time.gameEnds.length}
+        open={open('gameEnds')}
+        onToggle={() => toggle('gameEnds')}
+        testId="tree-group-game-end"
+        action={!time.kept && <AddButton label="Add a game-end condition" onClick={() => dispatch({ type: 'edit', op: { op: 'add-game-end' } })} />}
+      >
+        {kept}
+        {time.gameEnds.length === 0 && !time.kept && <p className="py-1 text-[0.75rem] text-muted" style={{ paddingLeft: 8 + 28 }}>When the game is over, and who has won. Add a condition with +.</p>}
+        {time.gameEnds.map((g) => (
+          <Row key={g.id} depth={2} selected={same(sel, { kind: 'game_end', id: g.id })} onClick={() => select({ kind: 'game_end', id: g.id })} testId={`tree-game-end-${g.id}`} title={g.id}>
+            <Flag className="size-3.5 shrink-0 text-muted" />
+            <span className="truncate">{g.name}</span>
+          </Row>
+        ))}
+      </Group>
+    </>
   );
 }
 

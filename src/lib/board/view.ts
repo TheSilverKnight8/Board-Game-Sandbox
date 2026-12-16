@@ -49,10 +49,13 @@ export type SelectionDetail =
       things: StartThing[];
       resources: Record<string, number>;
       limits: Record<string, Limit>;
+      /** Shuffled at the start: its own setting, or null for its type's. */
+      shuffle: boolean | null;
+      typeShuffle: boolean;
     }
   | { kind: 'channel'; id: string; type: string | null; from: ChannelEnd; to: ChannelEnd; shown: boolean; oneWay: boolean; crossZone: boolean }
   | { kind: 'many'; zones: string[]; cells: string[]; nodes: string[]; channels: string[]; nodeType: string | null | 'mixed'; channelType: string | null | 'mixed' }
-  | { kind: 'node-type'; id: string; name: string; color: string; uses: number; holds: Holding; allow: Rules; block: Rules }
+  | { kind: 'node-type'; id: string; name: string; color: string; uses: number; holds: Holding; allow: Rules; block: Rules; shuffle: boolean }
   | { kind: 'channel-type'; id: string; name: string; color: string; direction: Direction; angle: Angle; uses: number; allow: Rules; block: Rules }
   | { kind: 'layout'; id: string; name: string; cells: number; nodes: number; channels: number }
   | { kind: 'library-layout'; file: string; id: string; name: string; cells: number; nodes: number; channels: number; types: string[] }
@@ -151,6 +154,8 @@ export function boardPanelView(doc: BoardDoc, broken: BrokenFile[], library: Lib
           things: node.things,
           resources: node.resources,
           limits: node.limits,
+          shuffle: node.shuffle,
+          typeShuffle: (node.type && index.nodeTypes.get(node.type)?.shuffle) || false,
         };
       } else {
         const c = e.channel;

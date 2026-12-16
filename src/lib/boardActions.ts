@@ -47,6 +47,8 @@ export function selectionFor(ids: string[], doc: BoardDoc | null = app.get().boa
     const kind = idKind(ids[0]);
     if (kind === 'node_type' || kind === 'channel_type') return { kind: 'type', id: ids[0] };
     if (kind === 'layout') return { kind: 'layout', id: ids[0] };
+    if (kind === 'stage') return { kind: 'stage', id: ids[0] };
+    if (kind === 'game_end') return { kind: 'game_end', id: ids[0] };
     if (doc && thingKind(doc, ids[0])) return { kind: 'thing', id: ids[0] };
   }
   return { kind: 'board', ids };
@@ -76,6 +78,8 @@ function prune(sel: Selection, doc: BoardDoc): Selection {
   if (sel?.kind === 'type' && !index.nodeTypes.has(sel.id) && !index.channelTypes.has(sel.id)) return null;
   if (sel?.kind === 'layout' && !doc.layouts.some((l) => l.id === sel.id)) return null;
   if (sel?.kind === 'thing' && !thingKind(doc, sel.id)) return null;
+  if (sel?.kind === 'stage' && !index.stages.has(sel.id)) return null;
+  if (sel?.kind === 'game_end' && !index.gameEnds.has(sel.id)) return null;
   if (sel?.kind === 'elements') {
     const face = index.templates.get(sel.template)?.faces.find((f) => f.name === sel.face);
     const ids = sel.ids.filter((id) => face?.elements.some((e) => e.id === id));

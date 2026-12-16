@@ -9,6 +9,7 @@ import { Segmented } from '../components/ui';
 import { usePanel } from './context';
 import { Act, Actions, idProblemLocal, Mono, Path, Ref, TypeSelect, XY } from './parts';
 import { AllowBlock, ElementsDetail, HoldsField, NodeStart, PerSeatField, PlayersDetail, SeatCopyDetail, ThingDetail, ZoneArtField } from './ThingProperties';
+import { GameEndDetail, ShuffleNodeField, ShuffleTypeField, StageDetail } from './TimeProperties';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -161,6 +162,7 @@ function BoardDetail({ view }: { view: PanelView }) {
             )}
           </Field>
           {view.things && <NodeStart node={d.id} holds={d.holds} perSeat={d.perSeat} things={d.things} resources={d.resources} limits={d.limits} />}
+          {view.things && <ShuffleNodeField value={d.shuffle} typeValue={d.typeShuffle} onChange={(shuffle) => op({ op: 'set-start', node: d.id, shuffle })} />}
           <Actions>
             <Act danger onClick={() => op({ op: 'delete', ids: [d.id] })}>
               <Trash2 className="size-3.5" /> Delete
@@ -270,6 +272,7 @@ function BoardDetail({ view }: { view: PanelView }) {
           </Field>
           <Field label="Used by">{plural(d.uses, 'node')}</Field>
           <HoldsField value={d.holds} onChange={(holds) => op({ op: 'set-type', id: d.id, holds })} />
+          {view.things && <ShuffleTypeField value={d.shuffle} onChange={(shuffle) => op({ op: 'set-type', id: d.id, shuffle })} />}
           {view.things && <AllowBlock allow={d.allow} block={d.block} onChange={(p) => op({ op: 'set-type', id: d.id, ...p })} />}
           <Actions>
             <Act danger onClick={() => dispatch({ type: 'delete-type', id: d.id })}>
@@ -427,6 +430,8 @@ export function Properties() {
   else if (sel.kind === 'thing' && view.things) body = <ThingDetail id={sel.id} />;
   else if (sel.kind === 'elements' && view.things) body = <ElementsDetail template={sel.template} face={sel.face} ids={sel.ids} />;
   else if (sel.kind === 'players' && view.things) body = <PlayersDetail />;
+  else if (sel.kind === 'stage' && view.time) body = <StageDetail id={sel.id} />;
+  else if (sel.kind === 'game_end' && view.time) body = <GameEndDetail id={sel.id} />;
   else if (sel.kind === 'project')
     body = (
       <>

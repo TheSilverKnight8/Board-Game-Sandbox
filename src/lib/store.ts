@@ -10,6 +10,7 @@ import { FOLDERS, ProjectError, folderOf, type FolderKey } from './project/forma
 import { isDirty, withManifest, type Project } from './project/project';
 import type { Players } from './things/model';
 import { thingsView, type ThingsView } from './things/view';
+import { timeView, type TimeView } from './time/view';
 
 export type PanelId = 'tree' | 'properties' | 'console' | 'designer' | 'table';
 
@@ -30,6 +31,8 @@ export type Selection =
   /** Elements of a template's face, in the component editor. */
   | { kind: 'elements'; template: string; face: string; ids: string[] }
   | { kind: 'players' }
+  | { kind: 'stage'; id: string }
+  | { kind: 'game_end'; id: string }
   | null;
 
 /** The template the component editor and the data table show, and the face being designed. */
@@ -147,6 +150,7 @@ export interface PanelView {
   board: BoardPanelView | null;
   detail: SelectionDetail | null;
   things: ThingsView | null;
+  time: TimeView | null;
   designer: DesignerState;
   selection: Selection;
   console: ConsoleLine[];
@@ -222,6 +226,7 @@ export function panelView(s: AppState = app.get()): PanelView {
     board: board?.view ?? null,
     detail: board?.detail ?? null,
     things,
+    time: p && s.board ? timeView(s.board) : null,
     designer: s.designer,
     selection: s.selection,
     console: s.console,
