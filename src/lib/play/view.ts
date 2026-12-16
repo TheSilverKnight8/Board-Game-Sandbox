@@ -1,8 +1,8 @@
 import { indexOf } from '../board/model';
-import { actionsFor, actorOf, propertiesOf, steppedBack, turnControls, type Role, type World } from '../engine/game';
+import { actionsFor, actorOf, pendingChange, propertiesOf, steppedBack, turnControls, type Role, type World } from '../engine/game';
 import { valueWords } from '../engine/rules';
 import { stageOf } from '../engine/time';
-import { isRef, type EntryKind, type Game, type GameState, type Place, type Ref, type Value } from '../engine/types';
+import { isRef, type Entry, type EntryKind, type Game, type GameState, type Place, type Ref, type Value } from '../engine/types';
 import { entryLines, changeWords, seenBy, stateFor, type Viewer } from '../engine/view';
 import { countOf, nodeOf, placeName, placesOf, seatName } from '../engine/world';
 import { NO_SEAT_COLOR, type Holding } from '../things/model';
@@ -120,6 +120,8 @@ export interface PlayView {
   log: { step: number; lines: LogLine[] }[];
   /** The action being made, before End action. */
   draft: { seat: string; lines: string[] } | null;
+  /** While the rules wait for an answer: what led to the question, as this viewer may know it. Null when nothing waits, or when the viewer may not see it. */
+  waiting: LogLine[] | null;
   /** Every place, for choosing where a forced draw goes. */
   places: { place: Place; label: string }[];
   inspect: InspectView | null;
@@ -170,6 +172,18 @@ export function thingAt(p: PlaySession, place: Place, index: number): string | n
   return s.places[place]?.[index] ?? null;
 }
 
+/** A step's log entries in words, as a viewer may know them. */
+function logLines(w: World, s: GameState, entries: Entry[], viewer: Viewer): LogLine[] {
+  const lines: LogLine[] = [];
+  for (const e of entries) {
+    const words = entryLines(w, s, e, viewer);
+    lines.push({ text: words[0], depth: e.depth, kind: e.kind });
+    const changes = e.kind === 'sealed' && viewer !== 'all' && viewer !== e.seat ? 0 : e.changes.length;
+    words.slice(1).forEach((text, k) => lines.push({ text, depth: e.depth + 1, kind: k < changes ? 'change' : 'skipped' }));
+  }
+  return lines;
+}
+
 export function playView(p: PlaySession): PlayView {
   const w = p.world;
   const g = p.game;
@@ -195,16 +209,14 @@ export function playView(p: PlaySession): PlayView {
     status = st?.actors === 'simultaneous' ? `${seat(who.seat)} acts in ${top}${left}` : `${seat(who.seat)}’s turn in ${top}${left}`;
   }
 
-  const log = g.steps.map((step, i) => {
-    const lines: LogLine[] = [];
-    for (const e of step.entries) {
-      const words = entryLines(w, step.state, e, p.viewer);
-      lines.push({ text: words[0], depth: e.depth, kind: e.kind });
-      const changes = e.kind === 'sealed' && p.viewer !== 'all' && p.viewer !== e.seat ? 0 : e.changes.length;
-      words.slice(1).forEach((text, k) => lines.push({ text, depth: e.depth + 1, kind: k < changes ? 'change' : 'skipped' }));
-    }
-    return { step: i, lines };
-  });
+  const log = g.steps.map((step, i) => ({ step: i, lines: logLines(w, step.state, step.entries, p.viewer) }));
+  // A question during an action under way shows that action only to its seat, the seat asked and the designer, as the board does (stateFor).
+  const sees = !!pending && (pending.input.kind !== 'act' || p.viewer === 'all' || p.viewer === pending.input.as || p.viewer === pending.ask.seat);
+  let waiting: LogLine[] | null = null;
+  if (pending && sees) {
+    const hand = pendingChange(w, g);
+    waiting = [...(hand ? [{ text: changeWords(w, pending.state, hand, p.viewer), depth: 0, kind: 'change' as const }] : []), ...logLines(w, pending.state, pending.entries, p.viewer)];
+  }
 
   const offers: ActionButton[] = w.prog && !g.draft?.changes.length ? actionsFor(w, g, actingSeat(p)).map((a) => ({ name: a.name, label: a.label, self: a.self })) : [];
   const d = g.draft;
@@ -241,6 +253,7 @@ export function playView(p: PlaySession): PlayView {
     cursor: g.cursor,
     log,
     draft,
+    waiting,
     places,
     inspect: inspectView(p, shown, offers),
     rules: !!w.prog,

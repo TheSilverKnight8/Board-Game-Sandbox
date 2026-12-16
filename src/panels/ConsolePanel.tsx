@@ -103,7 +103,8 @@ function HistoryLog({ play }: { play: PlayView }) {
   const current = useRef<HTMLDivElement>(null);
   useEffect(() => {
     current.current?.scrollIntoView({ block: 'nearest' });
-  }, [play.cursor, play.log.length, play.draft?.lines.length]);
+  }, [play.cursor, play.log.length, play.draft?.lines.length, play.waiting?.length]);
+  const last = play.waiting ? 'waiting' : play.draft ? 'draft' : 'step';
   return (
     <div className="min-h-0 flex-1 overflow-y-auto py-1 text-[0.8125rem] leading-5 scrollbar-thin" data-testid="history-log" role="log">
       {play.log.map((step) => {
@@ -112,7 +113,7 @@ function HistoryLog({ play }: { play: PlayView }) {
         return (
           <div
             key={step.step}
-            ref={now && !play.draft ? current : undefined}
+            ref={now && last === 'step' ? current : undefined}
             className={cx('cursor-pointer border-l-[3px] px-3 py-0.5', now ? 'border-accent bg-accent/8' : 'border-transparent hover:bg-raised', later && 'opacity-45')}
             onClick={() => dispatch({ type: 'play', action: { do: 'step', cursor: step.step } })}
             data-testid={`log-step-${step.step}`}
@@ -128,11 +129,22 @@ function HistoryLog({ play }: { play: PlayView }) {
         );
       })}
       {play.draft && (
-        <div ref={current} className="border-l-[3px] border-navy px-3 py-0.5" data-testid="log-draft">
+        <div ref={last === 'draft' ? current : undefined} className="border-l-[3px] border-navy px-3 py-0.5" data-testid="log-draft">
           <div className="font-medium text-navy">{play.draft.seat}’s action, under way (End action to finish it):</div>
           {play.draft.lines.map((l, i) => (
             <div key={i} className="pl-3">
               · {l}
+            </div>
+          ))}
+        </div>
+      )}
+      {play.waiting && (
+        <div ref={current} className="border-l-[3px] border-accent px-3 py-0.5" data-testid="log-waiting">
+          <div className="font-medium text-accent">Waiting for {play.ask?.seatName ?? 'an answer'}{play.ask ? '’s answer' : ''} (take back to undo what led to it):</div>
+          {play.waiting.map((l, i) => (
+            <div key={i} className={cx('select-text', kindClass[l.kind] ?? 'text-ink')} style={{ paddingLeft: 12 + l.depth * 12 }}>
+              {l.kind === 'change' || l.kind === 'skipped' ? '· ' : ''}
+              {l.text}
             </div>
           ))}
         </div>

@@ -735,6 +735,21 @@ export function perform(w: World, game: Game, input: Input, opts: Opts): Game {
   }
 }
 
+/**
+ * The hand change behind a question that came during an action under way: worked out again
+ * from the same state, so it is the same change (and the same roll). Null for any other question.
+ */
+export function pendingChange(w: World, game: Game): Change | null {
+  const p = game.pending;
+  if (!p || p.input.kind !== 'act') return null;
+  const s = game.draft?.states[game.draft.states.length - 1] ?? baseFor(w, game, p.input.as);
+  try {
+    return changeFor(w, s, p.input.req, p.input.free).change;
+  } catch {
+    return null;
+  }
+}
+
 /** Answers the question waiting: `picks` are the indices of the options chosen. The input is done again from the same game, now with this answer too. */
 export function answer(w: World, game: Game, picks: number[]): Game {
   const p = game.pending ?? err('Nothing is being asked.');

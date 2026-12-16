@@ -24,6 +24,12 @@ test('a version 2 manifest (Stage 2) is brought forward with 2 to 4 players', ()
   expect(m.players).toEqual(defaultPlayers());
 });
 
+test('a version 4 manifest (Stage 4) is brought forward with nothing else changed: its project simply has no rules yet', () => {
+  const players = { min: 2, max: 3, seats: [{ name: 'North', color: '#002657' }, { name: 'South', color: '#fc3f3f' }, { name: 'East', color: '#d9a441' }] };
+  const m = parseManifest(JSON.stringify({ format: PROJECT_FORMAT, version: 4, name: 'G', unit: 'cm', snap: 5, players }));
+  expect(m).toEqual({ format: PROJECT_FORMAT, version: 5, name: 'G', unit: 'cm', snap: 5, players });
+});
+
 test('players are made sound: counts from 1 to 12, lowest not above highest, one seat per player', () => {
   const m = parseManifest(`{"format":"${PROJECT_FORMAT}","version":3,"name":"G","players":{"min":5,"max":3,"seats":[{"name":"North","color":"#00FF00"},{"name":"","color":"red"}]}}`);
   expect(m.players.min).toBe(3);

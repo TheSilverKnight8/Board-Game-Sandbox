@@ -262,6 +262,10 @@ class Parser {
 
   stmt(): Stmt {
     const t = this.peek();
+    // A keyword or a type name being set (move = 2, Total = 1): the name is the mistake.
+    const sets = ['=', '+=', '-='].some((op) => this.is('op', op, 1));
+    if (sets && t.kind === 'keyword' && t.value !== 'self' && t.value !== 'it' && t.value !== 'chosen') this.fail(`${t.value} is a keyword, so it cannot be a name; choose another.`);
+    if (sets && t.kind === 'type') this.fail(`${t.value}: names are lowercase, with underscores between words (capitals are for types).`);
     if (t.kind === 'keyword') {
       switch (t.value) {
         case 'if':

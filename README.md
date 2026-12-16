@@ -6,7 +6,9 @@ What the sandbox does is in [`SPEC.md`](SPEC.md) (Caleb's spec). It is built in 
 
 ## Where it is
 
-Stage 4 of 11: time and playtest. Stages that hold stages (rounds, phases, turns), each saying who acts (fixed rotation, dynamic order, simultaneous, automatic, or the seat of the stage above), when a turn ends, how often it runs and whether its actions open a response window; game-end conditions and what follows them. **Playtest** runs the game in the main window with every seat at one device: drag things along channels or anywhere with free move, flip, roll, draw, shuffle and change counts, end actions and turns, see everything or one seat's view with a pass-the-device screen, inspect anything, and step back and forward through the log. A seed makes shuffles, draws and rolls repeatable, and a draw or roll can be forced. Nothing in a playtest is saved.
+Stage 5 of 11: the language. Rules are written in the sandbox's own scripting language, in text files: the game's own in `rules/`, and rules on a stage, a node or channel type, a template or a component, opened from its properties. The **Rules** tab edits them with colours, completion and errors shown as you type. In a playtest the rules react to what players do (and can refuse it), ask players to choose (on the board or in a list), offer named actions as buttons, keep declared properties, and can end turns and stages, make seats win or lose, and set who acts next. Rolls and random picks made by the rules can be forced.
+
+Stage 4 built time and playtest: stages that hold stages (rounds, phases, turns), each saying who acts (fixed rotation, dynamic order, simultaneous, automatic, or the seat of the stage above), when a turn ends, how often it runs and whether its actions open a response window; game-end conditions and what follows them. **Playtest** runs the game in the main window with every seat at one device: drag things along channels or anywhere with free move, flip, roll, draw, shuffle and change counts, end actions and turns, see everything or one seat's view with a pass-the-device screen, inspect anything, and step back and forward through the log. A seed makes shuffles, draws and rolls repeatable, and a draw or roll can be forced. Nothing in a playtest is saved.
 
 Stage 3 built things: cards, pieces, tokens, dice and tiles (and kinds of your own) from templates laid out in the component editor and filled from data tables; assets; resources counted on nodes; node types that hold and allow things; players and seats, zones copied for each seat, zone art and the starting setup. Stage 2 built the board editor: zones on one table at their physical size, in centimetres or inches; cells of any shape, drawn by hand or generated as grids; nodes, channels and their types; saved layouts and a library. Stage 1 built the workspace, project folders with saving, packing and unpacking, and the Mac app with updates.
 
@@ -43,7 +45,8 @@ My Game/
                      saved/ holds saved layouts
   types/             node/ and channel/ types, kind/ (kinds of your own), resource/ (JSON)
   templates/         component templates (JSON)
-  rules/             rules (script files)
+  rules/             the game's rules (<name>.rules), and rules written on something at its
+                     ID's path (stage/round.rules, template/harbour_card.rules)
   tables/            each template's components, a row each (CSV)
   assets/            images, fonts and sounds, with assets.json listing their IDs
 ```
