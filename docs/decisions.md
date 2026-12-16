@@ -277,6 +277,40 @@ Keys added in Stage 3 are written only when they are set, so the files of a Stag
 - **A field that belongs to one face** (recorded only).
 - **Resource icons** from a built-in set.
 
+## Stage 4: Time and playtest
+
+### Caleb's answers (Stage 4)
+
+| Question | Answer |
+| --- | --- |
+| Moves in a playtest | Channels, plus free move: a moved thing follows a channel, its direction and the types' allow and block lists; a playtest switch lets the designer move anything anywhere. |
+| One action | The player ends each action: the acting player's changes add up to one action until they press End action. |
+| Response windows | A stage setting: a stage can say its actions open a window; before each action there resolves, the other seats in turn see it and may respond with changes of their own, or pass. |
+| Views | Both, switchable: a view menu offers Everything and each seat; seat views use the pass-the-device screen, Everything skips it. |
+| Shuffling | A node setting: a node, or its type, can be shuffled at the start, with the playtest's seed, recorded in the log. |
+| Ownership | Seat zones claim it: moving a thing into a seat's copy of a zone makes that seat its owner; moving it into a shared zone keeps its owner. |
+| Split | One stage ("One stage, everything is a go"; 4a and 4b were offered). |
+
+### The plan (approved: "One stage, everything is a go")
+
+1. **Stages:** a tree of stages, edited in a Stages group in the project tree, with each stage's settings in the properties panel. A stage has an ID (`stage.turn`), a name, its child stages in order, and how often it runs: once, a set number of times, or until the game ends. Saved in `stages.json` next to the manifest *(builder's choice)*.
+2. **Who acts** (SPEC's four modes, as properties): fixed rotation (each seat in seat order); dynamic order (the first seat moves on by one each time the parent stage runs again, or the seats go in the order of their markers along a track of nodes the designer picks: the builder's reading of SPEC's "track"; other orders wait for scripts); simultaneous (every seat acts, one after another behind the pass screen; a setting keeps their changes secret until all are done, then reveals them); automatic (no one acts; in Stage 4 it is logged and play moves straight on, and Stage 5's rules give it something to do).
+3. **Stage ends** (SPEC's list): after a set number of actions; when every seat has passed (play goes around again, skipping seats that passed); when the player presses End turn; when a node runs empty or a resource count reaches zero. A stage with stages inside ends when its last one ends.
+4. **Response windows:** in a stage with windows on, an action stays pending, shown to everyone, after End action; each other seat in turn may respond with an action of its own or pass; responses resolve first, then the action. A change that no longer fits (its thing has gone) is skipped and logged *(builder's choice)*.
+5. **Game end and victory** (from SPEC's examples), each checked after every action unless it names a stage to be checked at the end of. Conditions: a resource count reaches a value (on a node, or on each seat's copy of it); a node runs empty or holds a number of things; a stage has run a number of times; the same position comes up a number of times. Outcomes: the seat concerned wins; it loses and is out (turns skip it); everyone wins or loses together; the highest or lowest count of a resource wins. Ties share the win *(builder's choice)*.
+6. **The engine:** TypeScript apart from the editor, so Stage 5's interpreter, the exported player and later online play use it. Every copy becomes its own object; every change is a log entry; every action announces a before and an after event; shuffles, draws and rolls use a seeded generator; each seat gets a filtered view.
+7. **Playtest mode** in the main window: Playtest in the top bar asks for the number of seats (within the game's range) and a seed, then the board shows the live game. The design never changes; Stop ends it. Not saved (saved games are Stage 8).
+   - By hand: drag a thing to another node (checked against channels, their direction, allow and block lists, holding and resource limits); flip to another face; roll; shuffle; draw; change a resource count; End action, Pass and End turn. Free move lifts the channel and type checks.
+   - Only the seat or seats whose turn it is can act, and whoever is responding in a window *(builder's choice)*.
+   - Views: Everything, or one seat; seat views show the pass screen when the device should change hands.
+   - Inspect: clicking anything shows its full state in the properties panel.
+   - The log in the Console and log panel, grouped by stage and action; step back and forward through it (Cmd+Z steps back one action); a change made while stepped back drops what came after, after asking.
+   - Force a draw or roll: choose the card or face instead of a random one, marked as forced in the log.
+8. **Shuffled at the start** on node types and nodes, with the seed; **ownership** passes to a seat when a thing enters that seat's copy.
+9. **Format version 4**, with older projects brought forward. Then tests, docs, version 0.4.0, and ask before merging.
+
+**Not in Stage 4:** scripts (Stage 5); the graph queries, boards changing during play, negotiation and bidding (Stage 7); bots and saved games (Stage 8).
+
 ## Questions for Caleb
 
 - **Before Stage 5:** does "keep reference games out" cover short single-rule test scripts (like the Catan robber example already in `SPEC.md`), or only full recreations?
