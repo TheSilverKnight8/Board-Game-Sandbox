@@ -1,3 +1,4 @@
+import { dispatchPlay } from './play/session';
 import { createElement } from 'react';
 import { choose, openDialog } from '../components/dialogs';
 import { NewProjectDialog, type NewProjectAnswer } from '../components/NewProjectDialog';
@@ -50,7 +51,7 @@ async function withBusy<T>(label: string, work: () => Promise<T>): Promise<T> {
 
 function opened(project: Project, how: 'Created' | 'Opened' | 'Unpacked') {
   lastLocation = parentPath(project.root);
-  app.set({ project, selection: { kind: 'project' }, homeError: null, console: [] });
+  app.set({ project, selection: { kind: 'project' }, homeError: null, console: [], play: null });
   log('ok', `${how} “${project.manifest.name}” ${how === 'Opened' ? 'from' : 'at'} ${project.root}`);
   loadBoard(project);
   void loadLibrary();
@@ -187,7 +188,7 @@ export async function pack() {
 export async function closeProject(): Promise<boolean> {
   if (!app.get().project) return true;
   if (!(await settleUnsaved('Closing'))) return false;
-  app.set({ project: null, selection: null, console: [] });
+  app.set({ project: null, selection: null, console: [], play: null });
   clearBoard();
   return true;
 }
@@ -274,7 +275,14 @@ export function dispatchPanelAction(action: PanelAction) {
     case 'add-kind':
       void addKind();
       break;
+    case 'play':
+      dispatchPlay(action.action);
+      break;
     case 'set-players': {
+      if (app.get().play) {
+        log('warn', 'Stop the playtest to change the design.');
+        break;
+      }
       const p = app.get().project;
       if (p) app.set({ project: withManifest(p, { ...p.manifest, players: readPlayers(action.players) }) });
       break;

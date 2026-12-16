@@ -13,6 +13,13 @@ import type { ThingsContext } from './canvas/things';
 import { FONT, drawBoard, drawGrid, readPalette, type Overlay } from './canvas/draw';
 import { endAt, hitTest, nodeSpot, snapPoint, snapToGrid, toScreen, toTable, zoneHandles, type Handle, type Xf } from './canvas/hit';
 import { Toolbar } from './canvas/Toolbar';
+import { playHit, playSource } from './canvas/play';
+import { PlayBar, PlayCover } from './PlayBar';
+import { stateFor } from '../lib/engine/view';
+import { nodeOf, placeFor } from '../lib/engine/world';
+import { parsePlace } from '../lib/engine/types';
+import { playRequest, setInspect } from '../lib/play/session';
+import { thingAt } from '../lib/play/view';
 
 export interface Insets {
   left: number;
@@ -44,7 +51,12 @@ type Interaction =
   | { kind: 'press-cell'; startS: Pt }
   | { kind: 'cell-rect'; a: Pt; b: Pt }
   | { kind: 'link'; from: string; fromS: Pt; toS: Pt; target: string | null }
+  /** In a playtest: a thing (by its index; -1 for one from a bag) or a resource chip picked up from a place. */
+  | { kind: 'play-drag'; from: PlaySpot; index: number; resource: string | null; label: string; startS: Pt; s: Pt; moved: boolean; target: PlaySpot | null }
   | null;
+
+/** A node on the board, and the seat whose copy of it it is (null in a shared zone). */
+type PlaySpot = { node: string; seat: number | null };
 
 let measureCtx: CanvasRenderingContext2D | null = null;
 function measure(text: string): number {
@@ -90,6 +102,7 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
   const step = useApp((s) => s.project?.manifest.snap ?? 5);
   const ed = useEditor((e) => e);
   const players = useApp((s) => s.project?.manifest.players ?? null);
+  const play = useApp((s) => s.play);
   const assetVersion = useAssetVersion();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>(EMPTY_VIEW);
@@ -199,6 +212,19 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
 
   const placingLayout = ed.placing && board ? board.layouts.find((l) => l.id === ed.placing!.layout) ?? null : null;
 
+  // ---- A playtest -------------------------------------------------------------------
+  // The board shows the design as it was when the playtest started, holding what the viewer sees.
+  const playState = useMemo(() => (play ? stateFor(play.world, play.game, play.viewer) : null), [play?.world, play?.game, play?.viewer]);
+  const source = useMemo(() => (play && playState ? playSource(play.world, playState, play.viewer) : undefined), [play?.world, playState, play?.viewer]);
+  const playPlayers = useMemo(() => (play ? { ...play.world.players, max: play.game.seats } : null), [play?.world, play?.game.seats]);
+  const drawn = play ? play.world.doc : shownDoc;
+  const spotOf = (place: string | undefined): PlaySpot | null => {
+    if (!place) return null;
+    const { node, seat } = parsePlace(place);
+    return { node, seat: seat ?? (play && nodeOf(play.world, place)?.perSeat ? 1 : null) };
+  };
+  const inspected: PlaySpot | null = !play?.inspect ? null : play.inspect.kind === 'place' ? spotOf(play.inspect.place) : spotOf(playState?.where[play.inspect.id]);
+
   // The page point a component dragged from the project tree is at, in the canvas.
   const dragS = useMemo((): Pt | null => {
     if (!ed.thingDrag) return null;
@@ -208,6 +234,7 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
 
   const overlay: Overlay = useMemo(() => {
     const cursorT = cursorS ? toTable(xf, cursorS) : null;
+    if (play) return { selected: new Set<string>(), hover: null, play: { inspected, target: act?.kind === 'play-drag' && act.moved ? act.target : null } };
     const ov: Overlay = { selected, hover: null };
     if (!board) return ov;
     if (!act && cursorS) {
@@ -236,12 +263,14 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
       ov.marker = { p: spot.pos, kind: spot.label };
     }
     return ov;
-  }, [board, act, cursorS, xf, selected, ed.tool, ed.placing, placingLayout, poly, step, snapOn, players, dragS]);
+  }, [board, act, cursorS, xf, selected, ed.tool, ed.placing, placingLayout, poly, step, snapOn, players, dragS, play, inspected?.node, inspected?.seat]);
 
-  const things: ThingsContext | null = useMemo(
-    () => (board && players ? { players, assets: new Map(board.assets.map((a) => [a.id, { hash: a.hash }])), version: assetVersion, dpr: window.devicePixelRatio || 1 } : null),
-    [board, players, assetVersion],
-  );
+  const things: ThingsContext | null = useMemo(() => {
+    const doc = drawn;
+    const who = playPlayers ?? players;
+    if (!doc || !who) return null;
+    return { players: who, assets: new Map(doc.assets.map((a) => [a.id, { hash: a.hash }])), version: assetVersion, dpr: window.devicePixelRatio || 1, play: source };
+  }, [drawn, players, playPlayers, source, assetVersion]);
 
   // A component dropped from the project tree starts the game on the node it lands on.
   useEffect(() => {
@@ -276,8 +305,8 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
     ctx.fillStyle = pal.table;
     ctx.fillRect(0, 0, size.w, size.h);
     drawGrid(ctx, xf, size.w, size.h, unit, pal);
-    if (shownDoc) drawBoard(ctx, shownDoc, xf, pal, overlay, things);
-  }, [size, xf, shownDoc, overlay, unit, things]);
+    if (drawn) drawBoard(ctx, drawn, xf, pal, overlay, things);
+  }, [size, xf, drawn, overlay, unit, things]);
 
   // ---- Zooming and panning with the trackpad or wheel -------------------------------
   useEffect(() => {
@@ -348,6 +377,11 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
       if (e.key === ' ' && !e.repeat) {
         setSpace(true);
         e.preventDefault();
+        return;
+      }
+      if (app.get().play) {
+        // In a playtest the design cannot change: Escape stops looking at a place or thing.
+        if (e.key === 'Escape') setInspect(null);
         return;
       }
       if (e.key === 'Escape') {
@@ -449,6 +483,26 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
     }
     if (e.button !== 0) return;
 
+    if (play && source && playPlayers) {
+      const hit = playHit(play.world.doc, xf, s, playPlayers, source);
+      if (hit?.kind === 'thing' || hit?.kind === 'chip') {
+        const from = { node: hit.node, seat: hit.seat };
+        const items = source.items(hit.node, hit.seat);
+        const resource = hit.kind === 'chip' ? hit.resource : null;
+        const index = hit.kind === 'thing' ? hit.index : -1;
+        const item = index >= 0 ? items[index] : null;
+        const label = resource
+          ? `1 ${play.world.doc.resources.find((r) => r.id === resource)?.name ?? resource}`
+          : item
+            ? item.component
+              ? item.component.name || item.component.id
+              : `A ${item.template.name.toLowerCase()}`
+            : 'One at random';
+        setAct({ kind: 'play-drag', from, index, resource, label, startS: s, s, moved: false, target: null });
+      } else setInspect(hit ? { kind: 'place', place: placeFor(play.world, hit.node, hit.seat) } : null);
+      return;
+    }
+
     if (ed.placing) {
       const at = snapOn ? snapToGrid(t, step) : t;
       if (edit({ op: 'place-layout', layout: ed.placing.layout, at, degrees: ed.placing.degrees }) && !e.shiftKey) editor.set({ placing: null });
@@ -542,6 +596,11 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
         const target = endAt(board, xf, s, measure);
         return { ...cur, toS: s, target: target && target !== cur.from ? target : null };
       }
+      case 'play-drag': {
+        if (!cur.moved && dist(s, cur.startS) < 4) return cur;
+        const hit = play && source && playPlayers ? playHit(play.world.doc, xf, s, playPlayers, source) : null;
+        return { ...cur, s, moved: true, target: hit ? { node: hit.node, seat: hit.seat } : null };
+      }
       case 'pan':
         return cur;
     }
@@ -551,7 +610,7 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
     const s = local(e);
     setCursorS(s);
     const cur = actRef.current;
-    if (!cur || !board) return;
+    if (!cur || !(board || play)) return;
     if (cur.kind === 'pan') {
       setView({ ...cur.start, cx: cur.start.cx - (s[0] - cur.startS[0]) / cur.start.zoom, cy: cur.start.cy - (s[1] - cur.startS[1]) / cur.start.zoom });
       return;
@@ -563,10 +622,12 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
   const onPointerUp = (e: React.PointerEvent) => {
     const cur = actRef.current;
     setAct(null);
-    if (!cur || !board) return;
+    if (!cur || !(board || play)) return;
     const s = local(e);
     const t = toTable(xf, s);
     const a = advance(cur, s, t)!;
+    if (a.kind === 'play-drag') return dropPlay(a);
+    if (!board) return;
     switch (a.kind) {
       case 'marquee': {
         const r = rectFrom(toTable(xf, a.a), toTable(xf, a.b));
@@ -614,11 +675,33 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
     }
   };
 
+  /** A thing or a chip let go: a move, a draw or a transfer to the place it is over; a click looks at it. */
+  const dropPlay = (a: Extract<Interaction, { kind: 'play-drag' }>) => {
+    const p = app.get().play;
+    if (!p) return;
+    const from = placeFor(p.world, a.from.node, a.from.seat);
+    if (!a.moved) {
+      const id = a.index >= 0 && !a.resource ? thingAt(p, from, a.index) : null;
+      setInspect(id ? { kind: 'thing', id } : { kind: 'place', place: from });
+      return;
+    }
+    if (!a.target) return;
+    const to = placeFor(p.world, a.target.node, a.target.seat);
+    if (to === from) return;
+    if (a.resource) return void playRequest({ kind: 'transfer', resource: a.resource, from, to });
+    const holds = nodeOf(p.world, from)?.holds;
+    if (a.index < 0 || (holds === 'stack' && a.index === 0)) return void playRequest({ kind: 'draw', from, to });
+    const thing = thingAt(p, from, a.index);
+    if (thing) void playRequest({ kind: 'move', thing, to });
+  };
+
   // ---- Cursor ---------------------------------------------------------------------
   let cursor = 'cursor-default';
   if (space || act?.kind === 'pan') cursor = act?.kind === 'pan' ? 'cursor-grabbing' : 'cursor-grab';
   else if (ed.placing || ed.tool !== 'select') cursor = 'cursor-crosshair';
   else if (act?.kind === 'move') cursor = 'cursor-move';
+  else if (act?.kind === 'play-drag') cursor = act.moved ? 'cursor-grabbing' : 'cursor-pointer';
+  else if (play) cursor = 'cursor-default';
   else if (overlay.hover) cursor = 'cursor-pointer';
 
   const ids = selectedIds(selection);
@@ -639,8 +722,14 @@ export function BoardCanvas({ insets }: { insets: Insets }) {
         onContextMenu={(e) => e.preventDefault()}
         className={cx('absolute inset-0 h-full w-full touch-none', cursor)}
       />
-      <Toolbar left={insets.left} targetZone={targetZone} poly={poly.length} />
-      {empty && (
+      {play ? <PlayBar left={insets.left} right={insets.right} /> : <Toolbar left={insets.left} targetZone={targetZone} poly={poly.length} />}
+      {act?.kind === 'play-drag' && act.moved && (
+        <div className="chrome pointer-events-none absolute z-30 flex items-center gap-1.5 rounded-lg border border-accent bg-surface px-2 py-1 text-[0.8125rem] shadow-pop" style={{ left: act.s[0] + 12, top: act.s[1] + 10 }}>
+          {act.label}
+        </div>
+      )}
+      {play && <PlayCover />}
+      {!play && empty && (
         <div className="pointer-events-none absolute flex items-center justify-center" style={{ left: insets.left, right: insets.right, bottom: insets.bottom, top: 0 }}>
           <p className="chrome rounded-full border border-line bg-surface/95 px-4 py-1.5 text-sm text-muted">Start with a zone: press Z, then drag out a board, a player area or a market.</p>
         </div>

@@ -11,6 +11,8 @@ import { isDirty, withManifest, type Project } from './project/project';
 import type { Players } from './things/model';
 import { thingsView, type ThingsView } from './things/view';
 import { timeView, type TimeView } from './time/view';
+import { playView, type PlaySession, type PlayView } from './play/view';
+import type { PlayAction } from './play/session';
 
 export type PanelId = 'tree' | 'properties' | 'console' | 'designer' | 'table';
 
@@ -76,6 +78,8 @@ export interface AppState {
   busy: string | null;
   update: UpdateState;
   designer: DesignerState;
+  /** The playtest running, or null (SPEC: Playtest and debug). */
+  play: PlaySession | null;
 }
 
 export const app = createStore<AppState>({
@@ -90,6 +94,7 @@ export const app = createStore<AppState>({
   busy: null,
   update: { kind: 'idle' },
   designer: { template: null, face: null, preview: null },
+  play: null,
 });
 export const useApp = app.use;
 
@@ -151,6 +156,7 @@ export interface PanelView {
   detail: SelectionDetail | null;
   things: ThingsView | null;
   time: TimeView | null;
+  play: PlayView | null;
   designer: DesignerState;
   selection: Selection;
   console: ConsoleLine[];
@@ -181,7 +187,8 @@ export type PanelAction =
   | { type: 'import-csv'; template: string }
   | { type: 'delete-thing'; id: string }
   | { type: 'add-kind' }
-  | { type: 'set-players'; players: Players };
+  | { type: 'set-players'; players: Players }
+  | { type: 'play'; action: PlayAction };
 
 let lastView: { s: AppState; view: PanelView } | null = null;
 
@@ -204,7 +211,8 @@ export function panelView(s: AppState = app.get()): PanelView {
     lastView.s.library === s.library &&
     lastView.s.selection === s.selection &&
     lastView.s.console === s.console &&
-    lastView.s.designer === s.designer
+    lastView.s.designer === s.designer &&
+    lastView.s.play === s.play
   )
     return lastView.view;
   const p = s.project;
@@ -227,6 +235,7 @@ export function panelView(s: AppState = app.get()): PanelView {
     detail: board?.detail ?? null,
     things,
     time: p && s.board ? timeView(s.board) : null,
+    play: s.play ? playView(s.play) : null,
     designer: s.designer,
     selection: s.selection,
     console: s.console,

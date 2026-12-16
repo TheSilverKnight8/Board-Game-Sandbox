@@ -17,6 +17,7 @@ import { app, errorText, log, type Selection } from './store';
 import { usesOf } from './board/refs';
 import { parseCsv } from './things/csv';
 import { thingKind } from './things/view';
+import { playBack, playForward } from './play/session';
 import { ASSET_EXTENSIONS } from './things/model';
 import { baseName } from './platform';
 
@@ -93,6 +94,10 @@ function prune(sel: Selection, doc: BoardDoc): Selection {
 export function edit(op: BoardOp): boolean {
   const s = app.get();
   if (!s.project || !s.board) return false;
+  if (s.play) {
+    log('warn', 'Stop the playtest to change the design.');
+    return false;
+  }
   let r;
   try {
     r = applyOp(s.board, op);
@@ -181,8 +186,9 @@ export function setDesigner(patch: { template?: string | null; face?: string | n
   app.set({ designer: settleDesigner(next, s.board) });
 }
 
-export const undo = () => travel(true);
-export const redo = () => travel(false);
+/** Cmd+Z and Shift+Cmd+Z: board edits, or in a playtest the log (Caleb: Cmd+Z steps back). */
+export const undo = () => (app.get().play ? playBack() : travel(true));
+export const redo = () => (app.get().play ? playForward() : travel(false));
 
 /** Reads the board of a project that has just opened, and reports files that could not be read. */
 export function loadBoard(project: Project) {

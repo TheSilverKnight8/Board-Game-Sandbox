@@ -10,6 +10,7 @@ import { usePanel } from './context';
 import { Act, Actions, idProblemLocal, Mono, Path, Ref, TypeSelect, XY } from './parts';
 import { AllowBlock, ElementsDetail, HoldsField, NodeStart, PerSeatField, PlayersDetail, SeatCopyDetail, ThingDetail, ZoneArtField } from './ThingProperties';
 import { GameEndDetail, ShuffleNodeField, ShuffleTypeField, StageDetail } from './TimeProperties';
+import { PlayDetail } from './PlayProperties';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -425,7 +426,8 @@ export function Properties() {
   const sel = view.selection;
   let body: ReactNode;
 
-  if (!sel) body = <p className="text-sm text-muted">Select something on the board or in the project tree to see its properties here.</p>;
+  if (view.play) body = <PlayDetail play={view.play} />;
+  else if (!sel) body = <p className="text-sm text-muted">Select something on the board or in the project tree to see its properties here.</p>;
   else if (view.detail) body = <BoardDetail view={view} />;
   else if (sel.kind === 'thing' && view.things) body = <ThingDetail id={sel.id} />;
   else if (sel.kind === 'elements' && view.things) body = <ElementsDetail template={sel.template} face={sel.face} ids={sel.ids} />;
@@ -488,10 +490,16 @@ export function Properties() {
 
   // A new selection starts at the top of the panel.
   return (
-    <div key={selectionKey(sel)} className="h-full space-y-4 overflow-y-auto p-3 scrollbar-thin">
+    <div key={view.play ? `play:${view.play.id}:${inspectKey(view.play)}` : selectionKey(sel)} className="h-full space-y-4 overflow-y-auto p-3 scrollbar-thin">
       {body}
     </div>
   );
+}
+
+function inspectKey(play: NonNullable<PanelView['play']>): string {
+  const i = play.inspect;
+  if (!i) return '';
+  return i.kind === 'place' ? `place:${i.place}` : `thing:${i.place}:${i.index}:${i.label}`;
 }
 
 function selectionKey(sel: PanelView['selection']): string {

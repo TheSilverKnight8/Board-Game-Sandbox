@@ -19,6 +19,14 @@ export interface ThingsContext {
   /** Bumped when an image or a font finishes loading. */
   version: number;
   dpr: number;
+  /** In a playtest: what each place holds and counts, as the viewer sees it, in place of the starting setup. */
+  play?: PlaySource;
+}
+
+/** A playtest's places, by node and seat (null for a node in a shared zone). */
+export interface PlaySource {
+  items(node: string, seat: number | null): Placed[];
+  counts(node: string, seat: number | null): Record<string, number>;
 }
 
 // ---------------------------------------------------------------------------------
@@ -69,9 +77,24 @@ export function fromCopy(xf: Xf, c: SeatCopyView, s: Pt): Pt {
 
 export interface Placed {
   template: Template;
-  component: Component;
-  face: Face;
+  /** Null for a thing the viewer may not know (its back is drawn without its data). */
+  component: Component | null;
+  /** Null for a hidden thing whose template has no face called back: a plain back is drawn. */
+  face: Face | null;
   owner: number | null;
+  /** Its owner sees its front while the other seats see its back. */
+  faceDown?: boolean;
+}
+
+/** Where one shown thing lies, for picking it up: a table rectangle turned about its middle. */
+export interface Slot {
+  /** Its place in what the node holds (0 is the top); -1 for a bag, which gives one at random. */
+  index: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  degrees: number;
 }
 
 export interface NodeLayout {
@@ -83,6 +106,8 @@ export interface NodeLayout {
   grow: number;
   /** The table rectangle its things take (before a seat copy's turn), for hit testing. */
   box: { x: number; y: number; w: number; h: number } | null;
+  /** Each thing that can be picked up, bottom first. */
+  slots: Slot[];
 }
 
 /** The smallest a thing is drawn on screen, in points. */
@@ -104,9 +129,10 @@ function expand(doc: BoardDoc, node: BoardNode): Placed[] {
   return out;
 }
 
-export function layoutNode(doc: BoardDoc, zone: Zone, node: BoardNode, xf: Xf): NodeLayout | null {
-  if (node.things.length === 0) return null;
-  const items = expand(doc, node);
+/** How a node's things lie: the starting setup, or in a playtest what the place holds now (`items`). */
+export function layoutNode(doc: BoardDoc, zone: Zone, node: BoardNode, xf: Xf, items: Placed[] | null = null): NodeLayout | null {
+  if (!items && node.things.length === 0) return null;
+  items ??= expand(doc, node);
   if (items.length === 0) return null;
   const index = indexOf(doc);
   const holds = (node.type && index.nodeTypes.get(node.type)?.holds) || 'stack';
@@ -114,24 +140,58 @@ export function layoutNode(doc: BoardDoc, zone: Zone, node: BoardNode, xf: Xf): 
   const biggest = Math.max(...items.map((p) => Math.max(p.template.size.w, p.template.size.h)));
   const grow = Math.max(1, MIN_PX / (biggest * xf.zoom));
   let box: NodeLayout['box'] = null;
+  const slots: Slot[] = [];
   if (holds === 'stack') {
     const s = items[0].template.size;
     box = { x: at[0] - (s.w * grow) / 2, y: at[1] - (s.h * grow) / 2, w: s.w * grow, h: s.h * grow };
+    slots.push({ index: 0, ...box, degrees: 0 });
   } else if (holds === 'bag') {
     const mm = BAG_PX / xf.zoom;
     box = { x: at[0] - mm / 2, y: at[1] - mm / 2, w: mm, h: mm };
+    slots.push({ index: -1, ...box, degrees: 0 });
   } else if (holds === 'spread') {
     const shown = items.slice(0, SPREAD_MAX);
     const w = shown.reduce((n, p) => n + p.template.size.w * grow, 0) + SPREAD_GAP * grow * (shown.length - 1);
     const h = Math.max(...shown.map((p) => p.template.size.h * grow));
     box = { x: at[0] - w / 2, y: at[1] - h / 2, w, h };
+    let x = box.x;
+    shown.forEach((p, i) => {
+      const pw = p.template.size.w * grow;
+      const ph = p.template.size.h * grow;
+      slots.push({ index: i, x, y: at[1] - ph / 2, w: pw, h: ph, degrees: 0 });
+      x += pw + SPREAD_GAP * grow;
+    });
   } else {
     const s = items[0].template.size;
     const n = Math.min(items.length, HAND_MAX);
     const w = s.w * grow * (1 + (n - 1) * 0.35);
     box = { x: at[0] - w / 2, y: at[1] - (s.h * grow) / 2 - 2 * grow, w, h: s.h * grow + 4 * grow };
+    for (let i = 0; i < n; i++) {
+      const c = handCentre(at, s.w, grow, i, n);
+      const iw = items[i].template.size.w * grow;
+      const ih = items[i].template.size.h * grow;
+      slots.push({ index: i, x: c[0] - iw / 2, y: c[1] - ih / 2, w: iw, h: ih, degrees: (i - (n - 1) / 2) * 7 });
+    }
   }
-  return { holds, items, at, grow, box };
+  return { holds, items, at, grow, box, slots };
+}
+
+/** The middle of the i-th of n things fanned out in a hand. */
+function handCentre(at: Pt, w: number, grow: number, i: number, n: number): Pt {
+  const k = i - (n - 1) / 2;
+  return [at[0] + k * w * 0.35 * grow, at[1] + Math.abs(k) * 1.2 * grow];
+}
+
+/** Whether a table point is on a slot. */
+export function onSlot(t: Pt, s: Slot): boolean {
+  const cx = s.x + s.w / 2;
+  const cy = s.y + s.h / 2;
+  const a = (-s.degrees * Math.PI) / 180;
+  const dx = t[0] - cx;
+  const dy = t[1] - cy;
+  const x = dx * Math.cos(a) - dy * Math.sin(a);
+  const y = dx * Math.sin(a) + dy * Math.cos(a);
+  return Math.abs(x) <= s.w / 2 && Math.abs(y) <= s.h / 2;
 }
 
 // ---------------------------------------------------------------------------------
@@ -145,8 +205,6 @@ function seatColor(tc: ThingsContext, owner: number | null): string | null {
 /** Draws a thing with its middle at a table point, turned by `degrees`. */
 function drawThing(ctx: CanvasRenderingContext2D, xf: Xf, tc: ThingsContext, p: Placed, centre: Pt, grow: number, degrees = 0, seatOverride: string | null = null) {
   const { w, h } = p.template.size;
-  const pxPerMm = xf.zoom * grow * tc.dpr;
-  const bmp = faceBitmap({ template: p.template, face: p.face, component: p.component, seatColor: seatOverride ?? seatColor(tc, p.owner), assets: tc.assets }, pxPerMm, tc.version);
   const [sx, sy] = toScreen(xf, centre);
   const dw = w * xf.zoom * grow;
   const dh = h * xf.zoom * grow;
@@ -156,7 +214,38 @@ function drawThing(ctx: CanvasRenderingContext2D, xf: Xf, tc: ThingsContext, p: 
   ctx.shadowColor = 'rgba(0, 38, 87, 0.25)';
   ctx.shadowBlur = 4;
   ctx.shadowOffsetY = 1;
-  ctx.drawImage(bmp, -dw / 2, -dh / 2, dw, dh);
+  if (p.face) {
+    const pxPerMm = xf.zoom * grow * tc.dpr;
+    const bmp = faceBitmap({ template: p.template, face: p.face, component: p.component, seatColor: seatOverride ?? seatColor(tc, p.owner), assets: tc.assets }, pxPerMm, tc.version);
+    ctx.drawImage(bmp, -dw / 2, -dh / 2, dw, dh);
+  } else {
+    // A hidden thing with no back face of its own: a plain navy back.
+    const path = shapePath(p.template.shape, -dw / 2, -dh / 2, dw, dh, p.template.corner * xf.zoom * grow);
+    ctx.fillStyle = '#002657';
+    ctx.fill(path);
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = '#faeeda';
+    ctx.lineWidth = 1;
+    ctx.stroke(path);
+    if (Math.min(dw, dh) >= 14) {
+      ctx.fillStyle = '#faeeda';
+      ctx.font = `700 ${Math.round(Math.min(dw, dh) * 0.45)}px "Archivo Variable", ui-sans-serif, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', 0, 1);
+    }
+  }
+  if (p.faceDown) {
+    // The owner sees its front; a corner mark says the other seats see its back.
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#002657';
+    ctx.beginPath();
+    ctx.moveTo(dw / 2, -dh / 2);
+    ctx.lineTo(dw / 2 - Math.min(10, dw / 3), -dh / 2);
+    ctx.lineTo(dw / 2, -dh / 2 + Math.min(10, dh / 3));
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -249,7 +338,7 @@ export function drawNodeThings(ctx: CanvasRenderingContext2D, xf: Xf, tc: Things
   const { w } = shown[0].template.size;
   shown.forEach((p, i) => {
     const k = i - (n - 1) / 2;
-    drawThing(ctx, xf, tc, p, [l.at[0] + k * w * 0.35 * l.grow, l.at[1] + Math.abs(k) * 1.2 * l.grow], l.grow, k * 7, own);
+    drawThing(ctx, xf, tc, p, handCentre(l.at, w, l.grow, i, n), l.grow, k * 7, own);
   });
   if (total > n) {
     const b = toScreen(xf, [l.box!.x + l.box!.w, l.box!.y]);
@@ -257,24 +346,47 @@ export function drawNodeThings(ctx: CanvasRenderingContext2D, xf: Xf, tc: Things
   }
 }
 
-/** A node's resource counts, as small chips under it. */
-export function drawResources(ctx: CanvasRenderingContext2D, doc: BoardDoc, xf: Xf, tc: ThingsContext, zone: Zone, node: BoardNode, below: number, ink: { navy: string; surface: string }) {
-  const entries = Object.entries(node.resources);
-  if (entries.length === 0) return;
-  const index = indexOf(doc);
-  const [sx, sy] = toScreen(xf, nodePos(zone, node));
-  ctx.save();
-  ctx.font = '600 10px "Archivo Variable", ui-sans-serif, system-ui, sans-serif';
-  ctx.textBaseline = 'middle';
-  const chips = entries.map(([id, n]) => {
-    const r = index.resources.get(id);
+const CHIP_FONT = '600 10px "Archivo Variable", ui-sans-serif, system-ui, sans-serif';
+let chipCtx: CanvasRenderingContext2D | null = null;
+
+/** A node's resource chips, in screen points (before a seat copy's turn): for drawing them and for picking one up. */
+export function resourceChips(xf: Xf, at: Pt, below: number, counts: Record<string, number>): { resource: string; text: string; x: number; y: number; w: number }[] {
+  const entries = Object.entries(counts);
+  if (entries.length === 0) return [];
+  chipCtx ??= document.createElement('canvas').getContext('2d');
+  if (chipCtx) chipCtx.font = CHIP_FONT;
+  const [sx, sy] = toScreen(xf, at);
+  const sized = entries.map(([resource, n]) => {
     const text = String(n);
-    return { r, text, w: 18 + ctx.measureText(text).width };
+    return { resource, text, w: 18 + (chipCtx ? chipCtx.measureText(text).width : text.length * 6) };
   });
-  const total = chips.reduce((s, c) => s + c.w, 0) + 3 * (chips.length - 1);
+  const total = sized.reduce((s, c) => s + c.w, 0) + 3 * (sized.length - 1);
   let x = sx - total / 2;
   const y = sy + below + 10;
-  for (const c of chips) {
+  return sized.map((c) => {
+    const chip = { ...c, x, y };
+    x += c.w + 3;
+    return chip;
+  });
+}
+
+/** How far under a node's middle its resource chips go, in screen points. */
+export function chipsBelow(xf: Xf, zone: Zone, node: BoardNode, l: NodeLayout | null, nodeR: number): number {
+  const below = l?.box ? (l.box.y + l.box.h - nodePos(zone, node)[1]) * xf.zoom : nodeR;
+  return Math.max(nodeR, below);
+}
+
+/** A node's resource counts, as small chips under it: its starting counts, or `counts` in a playtest. */
+export function drawResources(ctx: CanvasRenderingContext2D, doc: BoardDoc, xf: Xf, tc: ThingsContext, zone: Zone, node: BoardNode, below: number, ink: { navy: string; surface: string }, counts: Record<string, number> = node.resources) {
+  const chips = resourceChips(xf, nodePos(zone, node), below, counts);
+  if (chips.length === 0) return;
+  const index = indexOf(doc);
+  ctx.save();
+  ctx.font = CHIP_FONT;
+  ctx.textBaseline = 'middle';
+  for (const chip of chips) {
+    const c = { ...chip, r: index.resources.get(chip.resource) };
+    const { x, y } = chip;
     ctx.fillStyle = ink.surface;
     ctx.strokeStyle = 'rgba(0, 38, 87, 0.35)';
     ctx.lineWidth = 1;
@@ -292,7 +404,6 @@ export function drawResources(ctx: CanvasRenderingContext2D, doc: BoardDoc, xf: 
     }
     ctx.fillStyle = ink.navy;
     ctx.fillText(c.text, x + 15, y + 0.5);
-    x += c.w + 3;
   }
   ctx.restore();
 }

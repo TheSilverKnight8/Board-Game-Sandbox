@@ -2,7 +2,7 @@ import { centroid, type Pt } from '../../lib/board/geometry';
 import { cellFill, indexOf, nodePos, type BoardDoc, type SavedLayout, type Zone } from '../../lib/board/model';
 import { gridStep, gridSteps, type Unit } from '../../lib/board/units';
 import { NODE_R, SEAT_SWATCH, TAB_H, channelEnds, tabLabel, toScreen, zoneHandles, zoneTab, type Xf } from './hit';
-import { copyTransform, drawNodeThings, drawResources, drawZoneArt, layoutNode, seatCopies, type SeatCopyView, type ThingsContext } from './things';
+import { chipsBelow, copyTransform, drawNodeThings, drawResources, drawZoneArt, layoutNode, seatCopies, type SeatCopyView, type ThingsContext } from './things';
 
 export interface Palette {
   surface: string;
@@ -50,6 +50,8 @@ export interface Overlay {
   ghost?: { layout: SavedLayout; at: Pt; degrees: number } | null;
   /** The node a component dragged from the project tree would land on. */
   dropOn?: string | null;
+  /** In a playtest: the place being looked at, and the place a dragged thing would go to (a node, and the seat of its copy). */
+  play?: { inspected: { node: string; seat: number | null } | null; target: { node: string; seat: number | null } | null };
 }
 
 function alpha(hex: string, a: number): string {
@@ -216,15 +218,20 @@ function drawZones(ctx: CanvasRenderingContext2D, doc: BoardDoc, zones: readonly
       if (type?.direction === 'one_way') arrowHead(ctx, ends[0], ends[1], color);
     }
 
-  // What nodes start with, then their resource counts.
+  // What nodes hold (the starting setup, or in a playtest what they hold now), then their resource counts.
+  const holding = new Map<string, number>();
   if (tc)
     for (const z of zones)
       for (const n of z.nodes) {
-        const l = layoutNode(doc, z, n, xf);
-        if (l) drawNodeThings(ctx, xf, tc, l, copy ? copy.seat : z.perSeat ? 1 : null, { navy: pal.navy, cream: pal.cream });
-        const below = l?.box ? (l.box.y + l.box.h - nodePos(z, n)[1]) * xf.zoom : NODE_R;
-        drawResources(ctx, doc, xf, tc, z, n, Math.max(NODE_R, below), { navy: pal.navy, surface: pal.surface });
+        const seat = seatOf(z);
+        const items = tc.play ? tc.play.items(n.id, seat) : null;
+        holding.set(n.id, items ? items.length : n.things.length);
+        const l = layoutNode(doc, z, n, xf, items);
+        // In a playtest each thing shows its own owner's colour.
+        if (l) drawNodeThings(ctx, xf, tc, l, tc.play ? null : seat, { navy: pal.navy, cream: pal.cream });
+        drawResources(ctx, doc, xf, tc, z, n, chipsBelow(xf, z, n, l, NODE_R), { navy: pal.navy, surface: pal.surface }, tc.play ? tc.play.counts(n.id, seat) : n.resources);
       }
+  const at = (p: { node: string; seat: number | null } | null | undefined, z: Zone, id: string) => !!p && p.node === id && p.seat === seatOf(z);
 
   // Nodes.
   const showNames = xf.zoom >= 1.2;
@@ -232,24 +239,25 @@ function drawZones(ctx: CanvasRenderingContext2D, doc: BoardDoc, zones: readonly
     for (const n of z.nodes) {
       const [x, y] = toScreen(xf, nodePos(z, n));
       const type = n.type ? index.nodeTypes.get(n.type) : undefined;
-      const sel = ov.selected.has(n.id);
-      const hover = ov.hover === n.id || (ov.dropOn === n.id && !copy);
+      const sel = ov.selected.has(n.id) || at(ov.play?.inspected, z, n.id);
+      const dropOn = (ov.dropOn === n.id && !copy) || at(ov.play?.target, z, n.id);
+      const hover = ov.hover === n.id || dropOn;
       ctx.beginPath();
       if (n.anchor.at === 'free') ctx.rect(x - NODE_R, y - NODE_R, NODE_R * 2, NODE_R * 2);
       else ctx.arc(x, y, NODE_R, 0, Math.PI * 2);
       // Over what it holds, a node is only outlined, so the things show.
-      if (!tc || n.things.length === 0) {
+      if (!tc || !holding.get(n.id)) {
         ctx.fillStyle = type?.color ?? pal.surface;
         ctx.fill();
       }
       ctx.lineWidth = sel ? 2.5 : 1.5;
       ctx.strokeStyle = sel ? pal.accent : hover ? pal.navy : alpha(pal.navy, 0.85);
       ctx.stroke();
-      if (sel || (ov.dropOn === n.id && !copy)) {
+      if (sel || dropOn) {
         ctx.beginPath();
         ctx.arc(x, y, NODE_R + 4, 0, Math.PI * 2);
-        ctx.strokeStyle = alpha(pal.accent, sel ? 0.5 : 0.9);
-        ctx.lineWidth = sel ? 1.5 : 2.5;
+        ctx.strokeStyle = alpha(pal.accent, sel && !dropOn ? 0.5 : 0.9);
+        ctx.lineWidth = sel && !dropOn ? 1.5 : 2.5;
         ctx.stroke();
       }
       if (showNames && n.name) {

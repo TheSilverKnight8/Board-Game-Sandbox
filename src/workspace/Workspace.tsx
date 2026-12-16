@@ -11,6 +11,7 @@ import { panelView, useApp } from '../lib/store';
 import { MainPanelProvider } from '../panels/context';
 import { BoardCanvas } from './BoardCanvas';
 import { DockedPanel, FloatingOverlay, Splitter } from './Docks';
+import { PlayTopControls } from './PlayBar';
 
 function TopBar() {
   const name = useApp((s) => s.project?.manifest.name ?? '');
@@ -42,6 +43,7 @@ function TopBar() {
         </Button>
       )}
       {update.kind === 'installing' && <span className="text-sm text-muted">Updating{update.percent != null ? ` ${update.percent}%` : ''}</span>}
+      <PlayTopControls />
       <Button size="xs" variant={dirty ? 'primary' : 'secondary'} onClick={() => void save()} title="Save (Cmd+S)">
         <Save className="size-3.5" />
         Save

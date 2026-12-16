@@ -194,7 +194,7 @@ test('a cell is drawn corner by corner, and channels join nodes to nodes and to 
 test('a project can measure in inches, and the snapping step follows the unit', async ({ page }) => {
   await start(page);
   await newProject(page, 'Island Test', 'Inches');
-  expect(await readJson(page, `${root}/manifest.json`)).toMatchObject({ version: 3, unit: 'in', snap: 3.175 });
+  expect(await readJson(page, `${root}/manifest.json`)).toMatchObject({ version: 4, unit: 'in', snap: 3.175 });
   await expect(page.getByText('Snap 0.125 in')).toBeVisible();
 
   await page.getByRole('radio', { name: 'Centimetres' }).click();
