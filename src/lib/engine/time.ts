@@ -1,6 +1,6 @@
 import { OUTCOME_LABEL, type GameEnd, type Stage } from '../time/model';
 import { applyChange, countOf, misfit, nodeOf, placeFor, placeName, placesOf, rebase, seatName, type World } from './world';
-import { EngineError, type Change, type Entry, type EntryKind, type Frame, type GameState } from './types';
+import { EngineError, isRef, propKey, type Change, type Entry, type EntryKind, type Frame, type GameState, type Ref } from './types';
 
 /**
  * Time in play (SPEC: Turn and phase structure): the stages run in order, each going
@@ -21,6 +21,9 @@ export function entry(kind: EntryKind, s: GameState, seat: number | null, note: 
 
 /** How many machine steps a single call may take before the playtest stops (SPEC: runaway loops are capped). */
 const STEP_CAP = 1_000;
+
+/** The stages went round with no one acting: the game stops there. */
+export class Runaway extends EngineError {}
 
 export function seatsInPlay(w: World, s: GameState): number[] {
   return Array.from({ length: w.seats }, (_, i) => i + 1).filter((n) => !s.out.includes(n));
@@ -73,6 +76,14 @@ function seatsFor(w: World, s: GameState, st: Stage): number[] {
       return all;
     case 'dynamic': {
       if (all.length === 0) return all;
+      if (st.order === 'rules') {
+        // The order the stage's rules set (self.order); every seat in play, in seat order, until they set one.
+        const v = s.props[propKey({ r: 'stage', id: st.id }, 'order')];
+        if (!Array.isArray(v)) return all;
+        const seats: number[] = [];
+        for (const x of v) if (isRef(x) && x.r === 'player' && all.includes(x.seat) && !seats.includes(x.seat)) seats.push(x.seat);
+        return seats;
+      }
       if (st.order === 'rotate') {
         // The first seat moves on by one with each run.
         const k = ((s.starts[st.id] ?? 1) - 1) % all.length;
@@ -95,16 +106,49 @@ function seatsFor(w: World, s: GameState, st: Stage): number[] {
   }
 }
 
+/** Which turn is under way: different for every turn of a game, so a request to end a turn ends only the turn it was made in. */
+export function turnKey(w: World, s: GameState): string {
+  const f = top(s);
+  if (!f) return '';
+  return `${s.time.length}|${f.stage}|${s.starts[f.stage] ?? 0}|${f.turn}|${frameSeat(w, f) ?? ''}|${f.done.length}`;
+}
+
+/** The turn under way, as the rules see it (the built-in name `turn`). */
+export function turnRef(w: World, s: GameState): Ref {
+  const f = top(s);
+  return { r: 'turn', key: turnKey(w, s), seat: f ? frameSeat(w, f) : null, stage: f?.stage ?? '', depth: s.time.length - 1 };
+}
+
+/** Which run of a stage is under way, in the same way. */
+export const runKey = (s: GameState, stage: string) => `stage|${stage}|${s.starts[stage] ?? 0}`;
+
+/** What rules do as time passes (Stage 5); the interpreter (`rules.ts`) gives these to the machine. */
+export interface Hooks {
+  /**
+   * A turn, a stage's run or the game starts or ends, and its rules run. `ending` names
+   * the turn or run that is ending, so a rule asking to end it again changes nothing.
+   * Returns the state, and the reason when a rule refused the end of a turn.
+   */
+  moment(s: GameState, m: Machine, when: 'start' | 'end', what: Ref, actor: number | null, ending?: string): { s: GameState; refused: string | null };
+  /** Whether rules have asked for something (end the turn, win…) not yet done. */
+  busy(): boolean;
+  /** Does what rules asked for, in order. */
+  settle(s: GameState, m: Machine): GameState;
+  /** Changes made by hand that took effect late (a secret stage revealed): their on and after rules run now. */
+  resolved(s: GameState, m: Machine, changes: readonly Change[], seat: number | null): GameState;
+}
+
 /** Machine steps: each returns the state, adding entries as it goes. */
-class Machine {
+export class Machine {
   steps = 0;
   constructor(
     readonly w: World,
     readonly out: Out,
+    readonly hooks: Hooks | null = null,
   ) {}
 
   tick() {
-    if (++this.steps > STEP_CAP) throw new EngineError('The stages go round with no one acting, so the playtest stops here.');
+    if (++this.steps > STEP_CAP) throw new Runaway('The stages go round with no one acting, so the playtest stops here.');
   }
 
   log(s: GameState, kind: EntryKind, seat: number | null, note: string, extra: Partial<Entry> = {}) {
@@ -114,6 +158,11 @@ class Machine {
   /** Starts the game's stages from the top. */
   start(s: GameState): GameState {
     s = { ...s, time: [{ stage: '', run: 1, seats: [], turn: 0, child: 0, actions: 0, passed: [], done: [] }] };
+    if (this.hooks) {
+      s = this.hooks.moment(s, this, 'start', { r: 'game' }, null).s;
+      if (!s.over && this.hooks.busy()) s = this.hooks.settle(s, this);
+      if (s.over) return s;
+    }
     if (this.w.doc.stages.length === 0) {
       this.log(s, 'note', null, 'The game has no stages yet, so every seat may act at any time. Add stages in the project tree.');
       return s;
@@ -132,17 +181,26 @@ class Machine {
     this.tick();
     const st = stageOf(this.w, top(s))!;
     s = { ...s, starts: { ...s.starts, [st.id]: (s.starts[st.id] ?? 0) + 1 } };
-    const seats = seatsFor(this.w, s, st);
+    let seats = seatsFor(this.w, s, st);
     s = setTop(s, { seats, turn: 0, child: 0, actions: 0, passed: [], done: [] });
     const runs = st.runs === null || st.runs > 1 ? ` (run ${top(s).run})` : '';
     this.log(s, 'stage', null, `${st.name}${runs} begins.`);
+    if (this.hooks) {
+      // Its start rules run first; they may set who acts (an order set by rules), or move markers along a track.
+      const key = runKey(s, st.id);
+      s = this.hooks.moment(s, this, 'start', { r: 'stage', id: st.id }, seatAbove(this.w, s)).s;
+      if (!s.over && this.hooks.busy()) s = this.hooks.settle(s, this);
+      if (s.over || top(s)?.stage !== st.id || runKey(s, st.id) !== key) return s;
+      seats = seatsFor(this.w, s, st);
+      s = setTop(s, { seats });
+    }
     if (st.stages.length) {
       if (st.actors !== 'automatic' && seats.length === 0) return this.endRun(s);
       if (seats.length) this.log(s, 'turn', seats[0], `${seatName(this.w, seats[0])}’s turn in ${st.name}.`);
       return this.enterChild(s);
     }
     if (st.actors === 'automatic') {
-      this.log(s, 'note', null, `${st.name} is automatic: nothing happens in it until rules are written (Stage 5).`);
+      if (!this.w.prog) this.log(s, 'note', null, `${st.name} is automatic: no seat acts in it, so only its rules do anything.`);
       return this.endRun(s);
     }
     if (seats.length === 0) return this.endRun(s);
@@ -158,6 +216,12 @@ class Machine {
     if (seat === null) return this.endRun(s);
     s = setTop(s, { actions: 0 });
     this.log(s, 'turn', seat, st.actors === 'simultaneous' ? `${seatName(this.w, seat)} acts in ${st.name}.` : `${seatName(this.w, seat)}’s turn in ${st.name}.`);
+    if (this.hooks) {
+      const key = turnKey(this.w, s);
+      s = this.hooks.moment(s, this, 'start', turnRef(this.w, s), seat).s;
+      if (!s.over && this.hooks.busy()) s = this.hooks.settle(s, this);
+      if (s.over || turnKey(this.w, s) !== key) return s;
+    }
     const why = turnOver(this.w, s, seat);
     if (why) {
       this.log(s, 'note', seat, why);
@@ -169,6 +233,18 @@ class Machine {
   /** The current seat's part ends; the next seat's begins, or the run ends. */
   endTurn(s: GameState): GameState {
     this.tick();
+    if (this.hooks) {
+      // The turn's end rules run while it is still the turn; a before rule may refuse it.
+      const key = turnKey(this.w, s);
+      const r = this.hooks.moment(s, this, 'end', turnRef(this.w, s), frameSeat(this.w, top(s)), key);
+      if (r.refused !== null) {
+        this.log(r.s, 'refused', frameSeat(this.w, top(r.s)), `The turn does not end: ${r.refused}`);
+        return r.s;
+      }
+      s = r.s;
+      if (!s.over && this.hooks.busy()) s = this.hooks.settle(s, this);
+      if (s.over || turnKey(this.w, s) !== key) return s;
+    }
     const f = top(s);
     const st = stageOf(this.w, f)!;
     const seat = frameSeat(this.w, f);
@@ -213,6 +289,12 @@ class Machine {
     }
     s = { ...s, ends: { ...s.ends, [st.id]: (s.ends[st.id] ?? 0) + 1 } };
     this.log(s, 'stage', null, `${st.name} ends.`);
+    if (this.hooks) {
+      const key = runKey(s, st.id);
+      s = this.hooks.moment(s, this, 'end', { r: 'stage', id: st.id }, seatAbove(this.w, s), key).s;
+      if (!s.over && this.hooks.busy()) s = this.hooks.settle(s, this);
+      if (s.over || top(s)?.stage !== st.id || runKey(s, st.id) !== key) return s;
+    }
     s = checkEnds(this.w, s, this, { stage: st.id });
     if (s.over) return s;
     if (st.runs === null || f.run < st.runs) {
@@ -261,12 +343,13 @@ class Machine {
         }
     s = { ...s, sealed: {} };
     this.log(s, 'reveal', null, skipped.length ? `Every seat’s actions are revealed; ${skipped.length} no longer fit and are skipped.` : 'Every seat’s actions are revealed.', { changes: applied, skipped });
+    if (this.hooks) s = this.hooks.resolved(s, this, applied, null);
     return checkEnds(this.w, s, this, { action: true });
   }
 }
 
-export function newMachine(w: World, out: Out) {
-  return new Machine(w, out);
+export function newMachine(w: World, out: Out, hooks: Hooks | null = null) {
+  return new Machine(w, out, hooks);
 }
 
 /** Why the acting seat's turn is over by its stage's end, or null. */

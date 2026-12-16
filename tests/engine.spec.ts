@@ -256,7 +256,7 @@ test('stages inside a turn take its seat; a dynamic order moves the first seat o
     g = does(w, g, seat, { kind: 'shuffle', place: 'node.market_1' });
   }
   expect(order).toEqual([1, 2, 3, 2, 3, 1]);
-  expect(lines(g)).toContain('Upkeep is automatic: nothing happens in it until rules are written (Stage 5).');
+  expect(lines(g)).toContain('Upkeep is automatic: no seat acts in it, so only its rules do anything.');
 });
 
 test('game-end conditions: a count reached wins, a seat out is skipped, the last seat left wins', () => {

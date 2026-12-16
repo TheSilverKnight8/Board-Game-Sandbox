@@ -1,4 +1,5 @@
 import { indexOf } from '../board/model';
+import { valueWords } from './rules';
 import { parsePlace, type Change, type Entry, type Game, type GameState, type Place } from './types';
 import { applyChange, misfit, nodeOf, placeName, rebase, seatName, type World } from './world';
 
@@ -66,9 +67,20 @@ function applyAll(w: World, s: GameState, actions: readonly (readonly Change[])[
 /**
  * The state a viewer sees: the step the log is at, with the action being made if it is
  * the viewer's own (or the designer's view), and in a secret stage the viewer's own hidden
- * actions (the designer sees every seat's).
+ * actions (the designer sees every seat's). While the rules wait for an answer, the game
+ * as it was when they asked; a question during an action under way shows that action only
+ * to its seat, the seat asked and the designer.
  */
 export function stateFor(w: World, game: Game, viewer: Viewer): GameState {
+  const p = game.pending;
+  if (p) {
+    const s = p.state;
+    const sealed = Object.keys(s.sealed).map(Number).sort((a, b) => a - b);
+    if (p.input.kind !== 'act') return applyAll(w, s, viewer === 'all' ? sealed.flatMap((n) => s.sealed[n]) : (s.sealed[viewer] ?? []));
+    const own = p.input.as;
+    if (viewer === 'all') return applyAll(w, s, sealed.filter((n) => n !== own).flatMap((n) => s.sealed[n]));
+    if (viewer === own || viewer === p.ask.seat) return s;
+  }
   const d = game.draft;
   const base = game.steps[game.cursor].state;
   const seats = Object.keys(base.sealed).map(Number).sort((a, b) => a - b);
@@ -121,6 +133,10 @@ export function changeWords(w: World, s: GameState, ch: Change, viewer: Viewer):
       return `${placeName(w, ch.place)}: ${resourceName(w, ch.resource)} ${ch.from} → ${ch.to}${ch.free ? ' (free move)' : ''}.`;
     case 'transfer':
       return `Moved ${ch.amount} ${resourceName(w, ch.resource)} from ${placeName(w, ch.from)} to ${placeName(w, ch.to)}${ch.free ? ' (free move)' : ''}.`;
+    case 'owner':
+      return `Gave ${thingWords(w, s, ch.thing, viewer)} to ${ch.to === null ? 'no one' : seatName(w, ch.to)}.`;
+    case 'prop':
+      return `Set ${valueWords(w, ch.target)}’s ${ch.name.replace(/_/g, ' ')} to ${valueWords(w, ch.to)}.`;
   }
 }
 

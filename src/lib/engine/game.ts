@@ -1,15 +1,22 @@
 import type { BoardDoc } from '../board/model';
+import type { Decl } from '../lang/ast';
+import { compile, type SourceFile } from '../lang/program';
 import type { Players } from '../things/model';
 import { startComponents } from '../things/ops';
 import { randomIndex, seedRng, shuffled } from './random';
-import { actionsUsed, checkEnds, countAction, entry, frameSeat, markPassed, newMachine, recordPosition, seatsInPlay, stageOf, turnOver, type Out } from './time';
-import { EngineError, parsePlace, placeOf, type Change, type Entry, type Game, type GameEvent, type GameState, type Place, type Thing } from './types';
+import { AFTER, ALL, BEFORE, CHECK, Paused, REST, RuleError, Run, same, valueWords } from './rules';
+import { actionsUsed, checkEnds, countAction, entry, frameSeat, markPassed, newMachine, recordPosition, Runaway, seatsInPlay, stageOf, turnKey, turnOver, type Machine, type Out } from './time';
+import { EngineError, parsePlace, placeOf, type Change, type Entry, type Force, type Game, type GameEvent, type GameState, type Input, type Place, type Thing, type Value } from './types';
 import { applyChange, channelFor, countOf, makeWorld, misfit, nodeOf, outOfLimits, placeName, rebase, refusedBy, seatName, thingLabel, type World } from './world';
 
 /**
  * Playtests (SPEC: Playtest and debug): a game set up from the design's starting setup,
- * played by hand (Stage 4 has no rules yet), with every change recorded in the history
- * log. Everything here is pure: each call takes a game and gives the next one.
+ * played by hand and by its rules (Stage 5, `rules.ts`), with every change recorded in the
+ * history log. Everything here is pure: each call takes a game and gives the next one.
+ *
+ * Every call is an input. When the rules ask a player something, the input stops and the
+ * game keeps it as `pending`, unchanged otherwise; the answer does the input again from the
+ * same game with the answers so far (`answer`).
  */
 
 export { makeWorld, type World };
@@ -18,13 +25,43 @@ export { makeWorld, type World };
 // Setting up
 
 export function emptyState(seed: string): GameState {
-  return { things: {}, places: {}, where: {}, counts: {}, rng: seedRng(seed), time: [], starts: {}, ends: {}, out: [], window: null, sealed: {}, seen: {}, last: null, over: null };
+  return { things: {}, places: {}, where: {}, counts: {}, rng: seedRng(seed), time: [], starts: {}, ends: {}, out: [], window: null, sealed: {}, seen: {}, last: null, over: null, props: {} };
+}
+
+/** What an input is done with: the answers given so far to the rules' questions, and the random picks forced. */
+export interface Opts {
+  answers?: number[][];
+  force?: Force[];
+}
+
+const ANSWER_FIRST = 'The rules are waiting for an answer: answer it, or take it back.';
+
+function newRun(w: World, out: Out, opts: Opts): Run | null {
+  return w.prog ? new Run(w, w.prog, out, opts.answers ?? [], opts.force ?? []) : null;
+}
+
+/** Does an input; when the rules ask something it stops, and the game keeps it waiting for the answer. A rule's error refuses the input. */
+function guard(game: Game, input: Input, opts: Opts, f: (out: Out) => Game): Game {
+  const out: Out = { entries: [] };
+  try {
+    return f(out);
+  } catch (e) {
+    if (e instanceof Paused) return { ...game, pending: { input, force: opts.force ?? [], answers: opts.answers ?? [], ask: e.ask, state: e.state, entries: out.entries.slice() } };
+    if (e instanceof RuleError) throw new EngineError(e.message);
+    throw e;
+  }
 }
 
 /** Starts a playtest from the design (SPEC: run the game in the editor), for a number of seats and a seed. */
-export function startGame(doc: BoardDoc, players: Players, seats: number, seed: string): { game: Game; world: World; warnings: string[] } {
-  const w = makeWorld(doc, players, seats);
+export function startGame(doc: BoardDoc, players: Players, seats: number, seed: string, opts: Opts = {}): { game: Game; world: World; warnings: string[] } {
   const warnings: string[] = [];
+  let prog = null;
+  if (doc.rules.length) {
+    const p = compile(doc, doc.rules);
+    if (p.errors) warnings.push(`The rules have ${p.errors} ${p.errors === 1 ? 'error' : 'errors'}, so this playtest runs without them. The Rules tab shows where.`);
+    else prog = p;
+  }
+  const w = makeWorld(doc, players, seats, prog);
   let s = emptyState(seed);
   const numbers = new Map<string, number>();
   let left = 0;
@@ -62,8 +99,7 @@ export function startGame(doc: BoardDoc, players: Players, seats: number, seed: 
   if (left) warnings.push(`${left} ${left === 1 ? 'thing belongs' : 'things belong'} to seats that are not playing, and ${left === 1 ? 'is' : 'are'} left out.`);
   s = { ...s, things, places, where, counts };
 
-  const out: Out = { entries: [] };
-  out.entries.push(entry('setup', s, null, `The playtest starts with ${seats} ${seats === 1 ? 'seat' : 'seats'}; the seed is ${seed}.`));
+  const entries: Entry[] = [entry('setup', s, null, `The playtest starts with ${seats} ${seats === 1 ? 'seat' : 'seats'}; the seed is ${seed}.`)];
   // Nodes shuffled at the start (Caleb: a node, or its type), with the seed.
   const shuffles: Change[] = [];
   for (const [nodeId, info] of w.nodes) {
@@ -77,23 +113,36 @@ export function startGame(doc: BoardDoc, players: Players, seats: number, seed: 
       shuffles.push(ch);
     }
   }
-  if (shuffles.length) out.entries.push(entry('setup', s, null, `Shuffled at the start: ${shuffles.map((c) => placeName(w, (c as { place: string }).place)).join(', ')}.`, { changes: shuffles }));
-  s = runMachine(w, s, out, (m, x) => m.start(x));
-  if (!s.over) s = recordPosition(w, s);
-  return { game: { seats, seed, steps: [{ entries: out.entries, state: s }], cursor: 0, draft: null }, world: w, warnings };
+  if (shuffles.length) entries.push(entry('setup', s, null, `Shuffled at the start: ${shuffles.map((c) => placeName(w, (c as { place: string }).place)).join(', ')}.`, { changes: shuffles }));
+  const setup: Game = { seats, seed, steps: [{ entries, state: s }], cursor: 0, draft: null, pending: null };
+  return { game: begin(w, setup, opts), world: w, warnings };
 }
 
-/** Runs the stage machine, stopping the game if it goes round with no one acting. */
-function runMachine(w: World, s: GameState, out: Out, f: (m: ReturnType<typeof newMachine>, s: GameState) => GameState): GameState {
-  const m = newMachine(w, out);
+/** The game begins: the rules for its start run and the stages start. What happens goes into step 0, after the setup. */
+export function begin(w: World, game: Game, opts: Opts = {}): Game {
+  return guard(game, { kind: 'begin' }, opts, (out) => {
+    const setup = game.steps[0];
+    const rt = newRun(w, out, opts);
+    let s = runMachine(w, setup.state, out, rt, (m) => m.start(setup.state));
+    if (!s.over) s = recordPosition(w, s);
+    return { ...game, steps: [{ entries: [...setup.entries, ...out.entries], state: s }], cursor: 0 };
+  });
+}
+
+/** Runs the stage machine, stopping the game if it goes round with no one acting. When the game ends, its end rules run. */
+function runMachine(w: World, s: GameState, out: Out, rt: Run | null, f: (m: Machine) => GameState): GameState {
+  const m = newMachine(w, out, rt);
+  let next: GameState;
   try {
-    return f(m, s);
+    next = f(m);
   } catch (e) {
-    if (!(e instanceof EngineError)) throw e;
+    if (!(e instanceof Runaway)) throw e;
     const over = { ...s, over: { winners: [], text: e.message, by: null } };
     out.entries.push(entry('end', over, null, e.message));
     return over;
   }
+  if (rt && next.over && !s.over) next = rt.moment(next, m, 'end', { r: 'game' }, null).s;
+  return next;
 }
 
 // ---------------------------------------------------------------------------------
@@ -110,8 +159,9 @@ export function actorOf(w: World, s: GameState): { seat: number | null; role: Ro
   return { seat: frameSeat(w, f), role: 'turn' };
 }
 
-/** The state the game is at: the action being made, or the step the log is at. */
+/** The state the game is at: a question waiting, the action being made, or the step the log is at. */
 export function liveState(game: Game): GameState {
+  if (game.pending) return game.pending.state;
   return game.draft ? game.draft.states[game.draft.states.length - 1] : game.steps[game.cursor].state;
 }
 
@@ -122,7 +172,7 @@ export function turnControls(w: World, game: Game, free: boolean): { endTurn: bo
   const s = game.steps[game.cursor].state;
   const f = s.time[s.time.length - 1];
   const st = stageOf(w, f);
-  if (s.over) return { endTurn: false, pass: false, actionsLeft: null, stage: null };
+  if (s.over || game.pending) return { endTurn: false, pass: false, actionsLeft: null, stage: null };
   if (s.window) return { endTurn: false, pass: true, actionsLeft: null, stage: st?.name ?? null };
   if (!st) return { endTurn: false, pass: false, actionsLeft: null, stage: null };
   const e = st.end;
@@ -160,15 +210,17 @@ function moveChange(w: World, s: GameState, thing: string, to: Place, at: number
   const toInfo = nodeOf(w, to) ?? err(`${to} is not a node.`);
   const list = (s.places[to] ?? []).filter((id) => id !== thing);
   const where = at ?? (toInfo.holds === 'stack' ? 0 : list.length);
+  let channel: string | undefined;
   if (from !== to && !free) {
     const path = channelFor(w, from, to, t);
     if ('why' in path) err(path.why);
+    channel = path.channel.id;
     const why = refusedBy(w, to, t);
     if (why) err(why);
   }
   const seat = parsePlace(to).seat;
   const owner: [number | null, number | null] | undefined = seat !== null && seat !== t.owner ? [t.owner, seat] : undefined;
-  return { kind: 'move', thing, from, to, at: where, how, ...(owner ? { owner } : {}), ...(free && from !== to ? { free: true } : {}) };
+  return { kind: 'move', thing, from, to, at: where, how, ...(owner ? { owner } : {}), ...(free && from !== to ? { free: true } : {}), ...(channel ? { channel } : {}) };
 }
 
 /** Turns a request into a change on the given state, by the design's rules unless `free` (Caleb: a free-move switch). */
@@ -253,58 +305,96 @@ export function changeFor(w: World, s: GameState, req: Request, free: boolean): 
   }
 }
 
-/**
- * Makes a change as part of the action being made. `as` is the seat the person at the
- * device is acting as; it must be the seat whose turn it is (or that is responding),
- * except in a game with no stages, where any seat may act.
- */
-export function act(w: World, game: Game, req: Request, as: number, free: boolean): Game {
+/** Whether the rules for a seat's hand changes wait until the action takes effect: in a stage with response windows, or a secret one. */
+function rulesWait(w: World, base: GameState, seat: number): boolean {
+  if (base.window) return false;
+  const st = stageOf(w, base.time[base.time.length - 1]);
+  if (!st) return false;
+  if (st.actors === 'simultaneous' && st.secret && st.stages.length === 0) return true;
+  return st.responses && seatsInPlay(w, base).some((n) => n !== seat);
+}
+
+function checkActor(w: World, game: Game, as: number) {
+  if (game.pending) err(ANSWER_FIRST);
   const base = game.steps[game.cursor].state;
   const who = actorOf(w, base) ?? err('The game is over. Step back through the log, or start again.');
   if (who.role !== 'anyone' && who.seat !== as) err(who.seat === null ? 'No one acts now.' : `It is ${seatName(w, who.seat)}’s ${who.role === 'response' ? 'response' : 'turn'}.`);
   if (who.role === 'anyone' && (as < 1 || as > w.seats)) err('Choose a seat to act as.');
-  if (game.draft && game.draft.seat !== as) err(`${seatName(w, game.draft.seat)} has an action under way: end it or take it back first.`);
-  const draft = game.draft ?? { seat: as, changes: [], states: [baseFor(w, game, as)] };
-  const s = draft.states[draft.states.length - 1];
-  const { change, rng } = changeFor(w, s, req, free);
-  const next = applyChange({ ...s, rng }, change);
-  return { ...game, draft: { ...draft, changes: [...draft.changes, change], states: [...draft.states, next] } };
 }
 
-/** Takes back the last change of the action being made. */
+/**
+ * Makes a change as part of the action being made. `as` is the seat the person at the
+ * device is acting as; it must be the seat whose turn it is (or that is responding),
+ * except in a game with no stages, where any seat may act. The rules answer it at once:
+ * its before rules may refuse it, and its on and after rules run (in a stage with response
+ * windows or a secret one, when the action takes effect).
+ */
+export function act(w: World, game: Game, req: Request, as: number, free: boolean, opts: Opts = {}): Game {
+  checkActor(w, game, as);
+  if (game.draft && game.draft.seat !== as) err(`${seatName(w, game.draft.seat)} has an action under way: end it or take it back first.`);
+  const base = game.steps[game.cursor].state;
+  return guard(game, { kind: 'act', req, as, free }, opts, (out) => {
+    const draft = game.draft ?? { seat: as, changes: [], states: [baseFor(w, game, as)], items: [] };
+    const s = draft.states[draft.states.length - 1];
+    const { change, rng } = changeFor(w, s, req, free);
+    const rt = newRun(w, out, opts);
+    if (!rt) {
+      const next = applyChange({ ...s, rng }, change);
+      return { ...game, draft: { ...draft, changes: [...draft.changes, change], states: [...draft.states, next], items: [...draft.items, { size: 1, entries: [], controls: [] }] } };
+    }
+    rt.s = { ...s, rng };
+    const refused = rt.hand(change, as, rulesWait(w, base, as) ? BEFORE : ALL);
+    if (refused !== null) err(`Refused by the rules: ${refused}`);
+    const item = { size: rt.applied.length, entries: out.entries, controls: rt.controls };
+    return {
+      ...game,
+      draft: { ...draft, changes: [...draft.changes, ...rt.applied.map((a) => a.change)], states: [...draft.states, ...rt.applied.map((a) => a.state)], items: [...draft.items, item] },
+    };
+  });
+}
+
+/** Takes back the last change of the action being made, with what the rules did because of it; or the question waiting. */
 export function undoChange(game: Game): Game {
+  if (game.pending) return { ...game, pending: null };
   const d = game.draft;
   if (!d) return game;
-  if (d.changes.length <= 1) return { ...game, draft: null };
-  return { ...game, draft: { ...d, changes: d.changes.slice(0, -1), states: d.states.slice(0, -1) } };
+  const last = d.items[d.items.length - 1];
+  const n = last?.size ?? 1;
+  if (d.items.length <= 1) return { ...game, draft: null };
+  return { ...game, draft: { ...d, changes: d.changes.slice(0, -n), states: d.states.slice(0, -n), items: d.items.slice(0, -1) } };
 }
 
 function eventsFor(changes: readonly Change[], seat: number | null): GameEvent[] {
-  const one = (ch: Change, when: 'before' | 'after'): GameEvent => {
-    if (ch.kind === 'move') return { when, name: 'move', seat, thing: ch.thing, from: ch.from, to: ch.to };
-    if (ch.kind === 'face') return { when, name: 'face', seat, thing: ch.thing };
-    if (ch.kind === 'shuffle') return { when, name: 'shuffle', seat, to: ch.place };
-    if (ch.kind === 'count') return { when, name: 'count', seat, to: ch.place };
-    return { when, name: 'transfer', seat, from: ch.from, to: ch.to };
+  const one = (ch: Change, when: 'before' | 'after'): GameEvent[] => {
+    if (ch.kind === 'move') return [{ when, name: 'move', seat, thing: ch.thing, from: ch.from, to: ch.to }];
+    if (ch.kind === 'face') return [{ when, name: 'face', seat, thing: ch.thing }];
+    if (ch.kind === 'shuffle') return [{ when, name: 'shuffle', seat, to: ch.place }];
+    if (ch.kind === 'count') return [{ when, name: 'count', seat, to: ch.place }];
+    if (ch.kind === 'transfer') return [{ when, name: 'transfer', seat, from: ch.from, to: ch.to }];
+    return [];
   };
-  return [{ when: 'before', name: 'action', seat }, ...changes.map((c) => one(c, 'before')), ...changes.map((c) => one(c, 'after')), { when: 'after', name: 'action', seat }];
+  return [{ when: 'before', name: 'action', seat }, ...changes.flatMap((c) => one(c, 'before')), ...changes.flatMap((c) => one(c, 'after')), { when: 'after', name: 'action', seat }];
 }
 
 function commit(game: Game, entries: Entry[], state: GameState): Game {
   const steps = [...game.steps.slice(0, game.cursor + 1), { entries, state }];
-  return { ...game, steps, cursor: steps.length - 1, draft: null };
+  return { ...game, steps, cursor: steps.length - 1, draft: null, pending: null };
 }
 
-type M = ReturnType<typeof newMachine>;
-
-/** After an action has taken effect: it counts for the turn, the game may end, and the turn may be over. */
-function finishAction(w: World, s: GameState, m: M, seat: number): GameState {
+/** After an action has taken effect: it counts for the turn, the game may end, what the rules asked for happens, and the turn may be over. */
+function finishAction(w: World, s: GameState, m: Machine, seat: number, rt: Run | null): GameState {
   const f = s.time[s.time.length - 1];
   const turnSeat = f && f.stage ? frameSeat(w, f) : null;
   if (turnSeat === seat) s = countAction(s);
   s = { ...s, last: seat };
   s = checkEnds(w, s, m, { action: true, only: 'rest' });
   if (s.over) return s;
+  if (rt?.busy()) {
+    const key = turnKey(w, s);
+    s = rt.settle(s, m);
+    if (s.over) return s;
+    if (turnKey(w, s) !== key) return checkEnds(w, recordPosition(w, s), m, { action: true, only: 'repeat' });
+  }
   if (turnSeat === seat) {
     if (actionsUsed(w, s)) s = m.endTurn(s);
     else {
@@ -320,8 +410,8 @@ function finishAction(w: World, s: GameState, m: M, seat: number): GameState {
   return checkEnds(w, s, m, { action: true, only: 'repeat' });
 }
 
-/** The pending action takes effect after every seat has responded; changes that no longer fit are skipped. */
-function resolveWindow(w: World, s: GameState, m: M): GameState {
+/** The pending action takes effect after every seat has responded; changes that no longer fit are skipped. Then its rules run. */
+function resolveWindow(w: World, s: GameState, m: Machine, rt: Run | null): GameState {
   const win = s.window!;
   const applied: Change[] = [];
   const skipped: Change[] = [];
@@ -340,81 +430,138 @@ function resolveWindow(w: World, s: GameState, m: M): GameState {
     skipped,
     events: eventsFor(applied, win.seat),
   });
-  return finishAction(w, s, m, win.seat);
+  if (rt) {
+    s = rt.resolved(s, m, applied, win.seat);
+    if (win.action) {
+      const a = findAction(w, win.action.name, win.action.self);
+      if (a) {
+        rt.s = s;
+        rt.action(a.file, a.decl, win.action.self, win.seat, REST, actionNote(w, win.seat, a.decl.name, win.action.self));
+        s = rt.s;
+      }
+    }
+  }
+  return finishAction(w, s, m, win.seat, rt);
 }
 
 /** Ends the action being made (Caleb: the player ends each action). */
-export function endAction(w: World, game: Game): Game {
+export function endAction(w: World, game: Game, opts: Opts = {}): Game {
+  if (game.pending) err(ANSWER_FIRST);
   const d = game.draft;
   if (!d || d.changes.length === 0) err('Nothing to end: make a change first.');
-  const base = game.steps[game.cursor].state;
-  const after = d.states[d.states.length - 1];
-  const out: Out = { entries: [] };
-  const f = base.time[base.time.length - 1];
-  const st = stageOf(w, f);
-  const s = runMachine(w, base, out, (m) => {
-    if (base.window) {
-      let s: GameState = { ...after, window: { ...base.window, responders: base.window.responders.slice(1) } };
-      m.log(s, 'response', d.seat, `${seatName(w, d.seat)} responds.`, { changes: d.changes, events: eventsFor(d.changes, d.seat) });
-      s = checkEnds(w, { ...s, last: d.seat }, m, { action: true, only: 'rest' });
-      if (!s.over && s.window!.responders.length === 0) s = resolveWindow(w, s, m);
-      return s;
-    }
-    if (st && st.actors === 'simultaneous' && st.secret && st.stages.length === 0) {
-      let s: GameState = { ...base, rng: after.rng, sealed: { ...base.sealed, [d.seat]: [...(base.sealed[d.seat] ?? []), d.changes] }, last: d.seat };
-      m.log(s, 'sealed', d.seat, `${seatName(w, d.seat)} acts in secret.`, { changes: d.changes });
-      s = countAction(s);
-      if (actionsUsed(w, s)) return m.endTurn(s);
-      const why = turnOver(w, s, d.seat);
-      if (why) {
-        m.log(s, 'note', d.seat, why);
-        return m.endTurn(s);
+  return guard(game, { kind: 'end-action' }, opts, (out) => {
+    const base = game.steps[game.cursor].state;
+    const after = d.states[d.states.length - 1];
+    const f = base.time[base.time.length - 1];
+    const st = stageOf(w, f);
+    const hand = d.changes.filter((c) => !c.rule);
+    const ruleEntries = d.items.flatMap((i) => i.entries);
+    const rt = newRun(w, out, opts);
+    const s = runMachine(w, base, out, rt, (m) => {
+      rt?.controls.push(...d.items.flatMap((i) => i.controls));
+      if (base.window) {
+        let s: GameState = { ...after, window: { ...base.window, responders: base.window.responders.slice(1) } };
+        m.log(s, 'response', d.seat, `${seatName(w, d.seat)} responds.`, { changes: hand, events: eventsFor(hand, d.seat) });
+        out.entries.push(...ruleEntries);
+        s = checkEnds(w, { ...s, last: d.seat }, m, { action: true, only: 'rest' });
+        if (!s.over && rt?.busy()) s = rt.settle(s, m);
+        if (!s.over && s.window && s.window.responders.length === 0) s = resolveWindow(w, s, m, rt);
+        return s;
       }
-      return s;
-    }
-    const others = seatsInPlay(w, base).filter((n) => n !== d.seat);
-    if (st && st.responses && others.length) {
-      const order = [...others.filter((n) => n > d.seat), ...others.filter((n) => n < d.seat)];
-      const s: GameState = { ...base, rng: after.rng, window: { seat: d.seat, changes: d.changes, responders: order } };
-      m.log(s, 'window', d.seat, `${seatName(w, d.seat)}’s action waits for responses from ${order.map((n) => seatName(w, n)).join(', then ')}.`, { changes: d.changes, events: eventsFor(d.changes, d.seat).filter((e) => e.when === 'before') });
-      return s;
-    }
-    const s = after;
-    m.log(s, 'action', d.seat, `${seatName(w, d.seat)} acts.`, { changes: d.changes, events: eventsFor(d.changes, d.seat) });
-    return finishAction(w, s, m, d.seat);
+      if (st && st.actors === 'simultaneous' && st.secret && st.stages.length === 0) {
+        let s: GameState = { ...base, rng: after.rng, sealed: { ...base.sealed, [d.seat]: [...(base.sealed[d.seat] ?? []), d.changes] }, last: d.seat };
+        m.log(s, 'sealed', d.seat, `${seatName(w, d.seat)} acts in secret.`, { changes: d.changes });
+        s = countAction(s);
+        if (rt?.busy()) {
+          const key = turnKey(w, s);
+          s = rt.settle(s, m);
+          if (s.over || turnKey(w, s) !== key) return s;
+        }
+        if (actionsUsed(w, s)) return m.endTurn(s);
+        const why = turnOver(w, s, d.seat);
+        if (why) {
+          m.log(s, 'note', d.seat, why);
+          return m.endTurn(s);
+        }
+        return s;
+      }
+      const others = seatsInPlay(w, base).filter((n) => n !== d.seat);
+      if (st && st.responses && others.length) {
+        const order = [...others.filter((n) => n > d.seat), ...others.filter((n) => n < d.seat)];
+        let s: GameState = { ...base, rng: after.rng, window: { seat: d.seat, changes: d.changes, responders: order } };
+        m.log(s, 'window', d.seat, `${seatName(w, d.seat)}’s action waits for responses from ${order.map((n) => seatName(w, n)).join(', then ')}.`, { changes: hand, events: eventsFor(hand, d.seat).filter((e) => e.when === 'before') });
+        out.entries.push(...ruleEntries);
+        if (rt?.busy()) s = rt.settle(s, m);
+        return s;
+      }
+      m.log(after, 'action', d.seat, `${seatName(w, d.seat)} acts.`, { changes: hand, events: eventsFor(hand, d.seat) });
+      out.entries.push(...ruleEntries);
+      return finishAction(w, after, m, d.seat, rt);
+    });
+    return commit(game, out.entries, s);
   });
-  return commit(game, out.entries, s);
 }
 
-/** Passes: out of a stage that ends when every seat has passed, or no response in a window. */
-export function pass(w: World, game: Game, as: number): Game {
+/** Passes: out of a stage that ends when every seat has passed, or no response in a window. The rules may refuse it. */
+export function pass(w: World, game: Game, as: number, opts: Opts = {}): Game {
+  if (game.pending) err(ANSWER_FIRST);
   if (game.draft?.changes.length) err('End or take back the action under way first.');
   const base = game.steps[game.cursor].state;
   const who = actorOf(w, base);
   if (!who || who.seat !== as) err('It is not your turn to pass.');
-  const out: Out = { entries: [] };
-  const s = runMachine(w, base, out, (m) => {
-    if (base.window) {
-      let s: GameState = { ...base, window: { ...base.window, responders: base.window.responders.slice(1) } };
-      m.log(s, 'pass', as, `${seatName(w, as)} does not respond.`);
-      if (s.window!.responders.length === 0) s = resolveWindow(w, s, m);
-      return s;
-    }
+  if (!base.window) {
     const st = stageOf(w, base.time[base.time.length - 1]);
     if (!st || st.end.by !== 'passed') err('Passing is for a stage that ends when every seat has passed.');
-    const s = markPassed(base, as);
-    m.log(s, 'pass', as, `${seatName(w, as)} passes.`);
-    return m.endTurn(s);
+  }
+  return guard(game, { kind: 'pass', as }, opts, (out) => {
+    const rt = newRun(w, out, opts);
+    const s = runMachine(w, base, out, rt, (m) => {
+      let s = base;
+      const ev = [{ name: 'pass', details: [{ r: 'player', seat: as } as Value] }];
+      if (rt) {
+        rt.s = s;
+        rt.actor = as;
+        const refused = rt.fire(ev, null, true, CHECK);
+        if (refused !== null) err(`Refused by the rules: ${refused}`);
+        s = rt.s;
+      }
+      const afterRules = (x: GameState) => {
+        if (!rt) return x;
+        rt.s = x;
+        rt.actor = as;
+        rt.fire(ev, null, true, AFTER);
+        return rt.s;
+      };
+      if (s.window) {
+        s = { ...s, window: { ...s.window, responders: s.window.responders.slice(1) } };
+        m.log(s, 'pass', as, `${seatName(w, as)} does not respond.`);
+        s = afterRules(s);
+        if (!s.over && rt?.busy()) s = rt.settle(s, m);
+        if (!s.over && s.window && s.window.responders.length === 0) s = resolveWindow(w, s, m, rt);
+        return s;
+      }
+      s = markPassed(s, as);
+      m.log(s, 'pass', as, `${seatName(w, as)} passes.`);
+      s = afterRules(s);
+      if (rt?.busy()) {
+        const key = turnKey(w, s);
+        s = rt.settle(s, m);
+        if (s.over || turnKey(w, s) !== key) return s;
+      }
+      return m.endTurn(s);
+    });
+    return commit(game, out.entries, s);
   });
-  return commit(game, out.entries, s);
 }
 
-/** Ends the acting seat's turn: when the stage lets the player choose, or always with free move. */
-export function endTurn(w: World, game: Game, as: number, free: boolean): Game {
+/** Ends the acting seat's turn: when the stage lets the player choose, or always with free move. A rule may refuse it. */
+export function endTurn(w: World, game: Game, as: number, free: boolean, opts: Opts = {}): Game {
+  if (game.pending) err(ANSWER_FIRST);
   let g = game;
   if (g.draft?.changes.length) {
     const before = g.steps[g.cursor].state;
-    g = endAction(w, g);
+    g = endAction(w, g, opts);
+    if (g.pending) return g;
     const now = g.steps[g.cursor].state;
     // Ending the action may already have ended the turn, or opened a window.
     if (now.over || now.window || frameSeat(w, now.time[now.time.length - 1]) !== frameSeat(w, before.time[before.time.length - 1]) || now.time.length !== before.time.length) return g;
@@ -425,17 +572,172 @@ export function endTurn(w: World, game: Game, as: number, free: boolean): Game {
   if (who.role === 'anyone') err('The game has no stages, so there are no turns to end.');
   if (who.seat !== as) err(`It is ${seatName(w, who.seat)}’s turn.`);
   if (!turnControls(w, g, free).endTurn) err('This stage ends turns by itself. Turn on free move to end it anyway.');
-  const out: Out = { entries: [] };
-  const s = runMachine(w, base, out, (m) => {
-    m.log(base, 'end_turn', as, `${seatName(w, as)} ends the turn.`);
-    return m.endTurn(base);
+  return guard(g, { kind: 'end-turn', as, free }, opts, (out) => {
+    const rt = newRun(w, out, opts);
+    const key = turnKey(w, base);
+    const s = runMachine(w, base, out, rt, (m) => {
+      m.log(base, 'end_turn', as, `${seatName(w, as)} ends the turn.`);
+      return m.endTurn(base);
+    });
+    if (!s.over && turnKey(w, s) === key) {
+      const refused = [...out.entries].reverse().find((e) => e.kind === 'refused');
+      if (refused) err(refused.note);
+    }
+    return commit(g, out.entries, s);
   });
-  return commit(g, out.entries, s);
+}
+
+// ---------------------------------------------------------------------------------
+// Named actions (Caleb: by hand, plus named actions)
+
+export interface ActionOffer {
+  name: string;
+  /** The action's name as a button says it: “Buy card”. */
+  label: string;
+  /** What it is written on (a thing, a node, a stage), or nothing for the game's own. */
+  self: Value;
+  /** Where it is declared. */
+  file: string;
+}
+
+export const actionLabel = (name: string) => {
+  const words = name.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+function actionNote(w: World, seat: number, name: string, self: Value): string {
+  return `${seatName(w, seat)}: ${actionLabel(name)}${self === null ? '' : ` (${valueWords(w, self)})`}.`;
+}
+
+function findAction(w: World, name: string, self: Value): { file: SourceFile; decl: Decl & { k: 'action' } } | null {
+  const prog = w.prog;
+  if (!prog) return null;
+  return prog.actions.find((a) => a.decl.name === name && (self === null ? !a.file.owner : !!a.file.owner && new Run(w, prog, { entries: [] }).actionSelves(a.file).length >= 0)) ?? null;
+}
+
+/** Whether a seat may take named actions now, or why not. */
+function actionBlock(w: World, game: Game, seat: number | null): string | null {
+  if (!w.prog) return 'The game has no rules.';
+  if (game.pending) return ANSWER_FIRST;
+  if (game.draft?.changes.length) return 'End or take back the action under way first.';
+  if (seat === null) return 'No one acts now.';
+  const base = game.steps[game.cursor].state;
+  const who = actorOf(w, base);
+  if (!who) return 'The game is over.';
+  if (who.role !== 'anyone' && who.seat !== seat) return who.seat === null ? 'No one acts now.' : `It is ${seatName(w, who.seat)}’s ${who.role === 'response' ? 'response' : 'turn'}.`;
+  const st = stageOf(w, base.time[base.time.length - 1]);
+  if (st && st.actors === 'simultaneous' && st.secret && st.stages.length === 0) return 'Named actions cannot be taken in a secret stage.';
+  return null;
+}
+
+/** The named actions a seat may take now (their `if` holds), on the game and on everything they are written on. */
+export function actionsFor(w: World, game: Game, seat: number | null): ActionOffer[] {
+  if (actionBlock(w, game, seat) !== null) return [];
+  const prog = w.prog!;
+  const base = game.steps[game.cursor].state;
+  const rt = new Run(w, prog, { entries: [] });
+  const offers: ActionOffer[] = [];
+  for (const a of prog.actions) {
+    rt.s = base;
+    for (const self of rt.actionSelves(a.file)) {
+      rt.s = base;
+      rt.steps = 0;
+      try {
+        if (rt.allowed(a.file, a.decl, self, seat!)) offers.push({ name: a.decl.name, label: actionLabel(a.decl.name), self, file: a.file.path });
+      } catch {
+        // A condition that goes wrong, or asks something, does not offer the action.
+      }
+    }
+  }
+  return offers;
+}
+
+/** Takes a named action: its before rules may refuse it; in a stage with response windows the others may respond first; then its lines and its on and after rules run. */
+export function takeAction(w: World, game: Game, name: string, self: Value, as: number, opts: Opts = {}): Game {
+  const block = actionBlock(w, game, as);
+  if (block) err(block);
+  const prog = w.prog!;
+  const a = prog.actions.find((x) => x.decl.name === name && (self === null ? !x.file.owner : !!x.file.owner));
+  if (!a) err(`There is no action called ${name}.`);
+  const base = game.steps[game.cursor].state;
+  const check = new Run(w, prog, { entries: [] });
+  check.s = base;
+  if (a.file.owner && !check.actionSelves(a.file).some((v) => same(v, self))) err(`${actionLabel(name)} is not offered on ${valueWords(w, self)}.`);
+  let allowed = false;
+  try {
+    allowed = check.allowed(a.file, a.decl, self, as);
+  } catch (e) {
+    if (e instanceof RuleError) err(e.message);
+    throw e;
+  }
+  if (!allowed) err(`${actionLabel(name)} cannot be taken now.`);
+  return guard(game, { kind: 'action', name, self, as }, opts, (out) => {
+    const rt = newRun(w, out, opts)!;
+    const note = actionNote(w, as, name, self);
+    const st = stageOf(w, base.time[base.time.length - 1]);
+    const others = seatsInPlay(w, base).filter((n) => n !== as);
+    const s = runMachine(w, base, out, rt, (m) => {
+      rt.s = base;
+      if (base.window) {
+        // A response: it takes effect at once.
+        const refused = rt.action(a.file, a.decl, self, as, ALL, `${seatName(w, as)} responds: ${actionLabel(name)}.`);
+        if (refused !== null) err(`Refused by the rules: ${refused}`);
+        let s: GameState = { ...rt.s, window: { ...base.window, responders: base.window.responders.slice(1) }, last: as };
+        s = checkEnds(w, s, m, { action: true, only: 'rest' });
+        if (!s.over && rt.busy()) s = rt.settle(s, m);
+        if (!s.over && s.window && s.window.responders.length === 0) s = resolveWindow(w, s, m, rt);
+        return s;
+      }
+      if (st && st.responses && others.length) {
+        // Its before rules now; the others may respond; then it is taken (`resolveWindow`).
+        const refused = rt.action(a.file, a.decl, self, as, CHECK, note);
+        if (refused !== null) err(`Refused by the rules: ${refused}`);
+        const order = [...others.filter((n) => n > as), ...others.filter((n) => n < as)];
+        let s: GameState = { ...base, rng: rt.s.rng, window: { seat: as, changes: rt.applied.map((x) => x.change), responders: order, action: { name, self } } };
+        m.log(s, 'window', as, `${seatName(w, as)}’s ${actionLabel(name)} waits for responses from ${order.map((n) => seatName(w, n)).join(', then ')}.`);
+        if (rt.busy()) s = rt.settle(s, m);
+        return s;
+      }
+      const refused = rt.action(a.file, a.decl, self, as, ALL, note);
+      if (refused !== null) err(`Refused by the rules: ${refused}`);
+      return finishAction(w, rt.s, m, as, rt);
+    });
+    return commit(game, out.entries, s);
+  });
+}
+
+// ---------------------------------------------------------------------------------
+// Questions from the rules
+
+/** Does an input again, with the answers given so far. */
+export function perform(w: World, game: Game, input: Input, opts: Opts): Game {
+  switch (input.kind) {
+    case 'begin':
+      return begin(w, game, opts);
+    case 'act':
+      return act(w, game, input.req, input.as, input.free, opts);
+    case 'end-action':
+      return endAction(w, game, opts);
+    case 'pass':
+      return pass(w, game, input.as, opts);
+    case 'end-turn':
+      return endTurn(w, game, input.as, input.free, opts);
+    case 'action':
+      return takeAction(w, game, input.name, input.self, input.as, opts);
+  }
+}
+
+/** Answers the question waiting: `picks` are the indices of the options chosen. The input is done again from the same game, now with this answer too. */
+export function answer(w: World, game: Game, picks: number[]): Game {
+  const p = game.pending ?? err('Nothing is being asked.');
+  const n = p.ask.count;
+  if (picks.length !== n || new Set(picks).size !== n || picks.some((i) => !Number.isInteger(i) || i < 0 || i >= p.ask.options.length)) err(`Choose ${n} of the ${p.ask.options.length}.`);
+  return perform(w, { ...game, pending: null }, p.input, { answers: [...p.answers, picks], force: p.force });
 }
 
 /** Moves through the log (SPEC: step backward and forward through the history log). */
 export function stepTo(game: Game, cursor: number): Game {
-  return { ...game, cursor: Math.max(0, Math.min(game.steps.length - 1, cursor)), draft: null };
+  return { ...game, cursor: Math.max(0, Math.min(game.steps.length - 1, cursor)), draft: null, pending: null };
 }
 
 /** Drops the steps after the one the log is at, before playing on from there. */

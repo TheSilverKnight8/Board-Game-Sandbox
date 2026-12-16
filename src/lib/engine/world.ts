@@ -1,7 +1,8 @@
 import { indexOf, type BoardDoc, type BoardNode, type Channel, type ChannelType, type NodeType, type Zone } from '../board/model';
 import { admits, type Component, type Holding, type Players, type Template } from '../things/model';
 import { flatStages, type Stage } from '../time/model';
-import { parsePlace, placeOf, type Change, type GameState, type Place, type Thing } from './types';
+import type { Program } from '../lang/program';
+import { parsePlace, placeOf, propKey, type Change, type GameState, type Place, type Thing } from './types';
 
 /**
  * What the engine reads from the design, looked up once per playtest: nodes with their
@@ -24,9 +25,11 @@ export interface World {
   channels: { channel: Channel; type: ChannelType | null }[];
   components: Map<string, { component: Component; template: Template }>;
   stages: Map<string, { stage: Stage; parent: string | null; depth: number }>;
+  /** The rules, checked, or null when there are none or they have errors (Stage 5). */
+  prog: Program | null;
 }
 
-export function makeWorld(doc: BoardDoc, players: Players, seats: number): World {
+export function makeWorld(doc: BoardDoc, players: Players, seats: number, prog: Program | null = null): World {
   const index = indexOf(doc);
   const nodes = new Map<string, NodeInfo>();
   for (const zone of doc.zones)
@@ -36,7 +39,7 @@ export function makeWorld(doc: BoardDoc, players: Players, seats: number): World
     }
   const channels = doc.zones.flatMap((z) => z.channels.map((channel) => ({ channel, type: channel.type ? (index.channelTypes.get(channel.type) ?? null) : null })));
   const stages = new Map(flatStages(doc.stages).map((x) => [x.stage.id, { stage: x.stage, parent: x.parent?.id ?? null, depth: x.depth }]));
-  return { doc, players, seats, nodes, channels, components: index.components, stages };
+  return { doc, players, seats, nodes, channels, components: index.components, stages, prog };
 }
 
 /** Every place of a node: one, or one per seat in play for a node in a per-seat zone. */
@@ -164,6 +167,10 @@ export function applyChange(s: GameState, ch: Change): GameState {
       const after = setCount(s, ch.from, ch.resource, countOf(s, ch.from, ch.resource) - ch.amount);
       return setCount(after, ch.to, ch.resource, countOf(after, ch.to, ch.resource) + ch.amount);
     }
+    case 'owner':
+      return { ...s, things: { ...s.things, [ch.thing]: { ...s.things[ch.thing], owner: ch.to } } };
+    case 'prop':
+      return { ...s, props: { ...s.props, [propKey(ch.target, ch.name)]: ch.to } };
   }
 }
 
@@ -188,6 +195,10 @@ export function misfit(w: World, s: GameState, ch: Change): string | null {
     }
     case 'transfer':
       return ch.free ? null : (outOfLimits(w, ch.from, ch.resource, countOf(s, ch.from, ch.resource) - ch.amount) ?? outOfLimits(w, ch.to, ch.resource, countOf(s, ch.to, ch.resource) + ch.amount));
+    case 'owner':
+      return s.things[ch.thing] && s.things[ch.thing].owner === ch.from ? null : `${ch.thing} no longer has the same owner.`;
+    case 'prop':
+      return null;
   }
 }
 
@@ -198,5 +209,6 @@ export function rebase(s: GameState, ch: Change): Change {
     return { ...ch, from: now, to: now + (ch.to - ch.from) };
   }
   if (ch.kind === 'shuffle') return { ...ch, before: s.places[ch.place] ?? [], after: ch.after };
+  if (ch.kind === 'prop') return { ...ch, from: s.props[propKey(ch.target, ch.name)] ?? ch.from };
   return ch;
 }

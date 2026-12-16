@@ -284,7 +284,13 @@ function DynamicOrder({ stage, set }: { stage: Stage; set: (p: StagePatch) => vo
     <>
       <Field
         label="Order"
-        hint={stage.order === 'rotate' ? 'The first seat moves on by one each time the stage runs.' : 'Seats go in the order their markers come along the track: the first node first, and on one node, the top first. Seats with no marker on it go last.'}
+        hint={
+          stage.order === 'rotate'
+            ? 'The first seat moves on by one each time the stage runs.'
+            : stage.order === 'rules'
+              ? 'The stage’s rules set the order with self.order = […], for example in on start(self). Until they do, every seat goes in seat order.'
+              : 'Seats go in the order their markers come along the track: the first node first, and on one node, the top first. Seats with no marker on it go last.'
+        }
       >
         <Segmented
           size="sm"
@@ -293,6 +299,7 @@ function DynamicOrder({ stage, set }: { stage: Stage; set: (p: StagePatch) => vo
           options={[
             { value: 'rotate', label: 'First seat moves on' },
             { value: 'track', label: 'Markers on a track' },
+            { value: 'rules', label: 'Set by its rules' },
           ]}
         />
       </Field>

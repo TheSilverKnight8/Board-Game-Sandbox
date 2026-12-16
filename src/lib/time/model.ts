@@ -15,9 +15,13 @@
 export type Actors = 'rotation' | 'dynamic' | 'simultaneous' | 'automatic' | 'above';
 export const ACTORS: readonly Actors[] = ['rotation', 'dynamic', 'simultaneous', 'automatic', 'above'];
 
-/** How a dynamic order is found: the first seat moves on by one each run, or the seats' markers along a track of nodes. */
-export type Order = 'rotate' | 'track';
-export const ORDERS: readonly Order[] = ['rotate', 'track'];
+/**
+ * How a dynamic order is found: the first seat moves on by one each run, the seats'
+ * markers along a track of nodes, or the rules (Stage 5: the stage's `order`, set by its
+ * rules; every seat in play, in seat order, until they set it).
+ */
+export type Order = 'rotate' | 'track' | 'rules';
+export const ORDERS: readonly Order[] = ['rotate', 'track', 'rules'];
 
 /**
  * When a seat's part of a stage ends (SPEC: a fixed action count, all players passed, the
